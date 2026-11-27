@@ -17,12 +17,38 @@ from ..cebs.metrics import _forward_ensemble_stats
 BIF_SYNTH_GEN_METHODS = (
     'ours_power_synth',
     'ours_bif_power_synth',
+    'ours_bif_smooth_synth',
     'ours_grad_bif_synth',
 )
 
 _CONTINUOUS_MODES = frozenset({'ts', 'MC', 'GAL-MC', 'GAL-OE', 'pLOF', 'db'})
 _SINGLE_AXIS_QUANTILES = (0.06, 0.17, 0.28, 0.39, 0.50, 0.61, 0.72, 0.83, 0.94)
 _COARSE_QUANTILES = (0.10, 0.30, 0.50, 0.70, 0.90)
+
+
+def smooth_fiber_scores(u_coords, scores):
+    """3-point local kernel smoothing [0.25, 0.5, 0.25] along sorted 1D fiber coordinates."""
+    n = len(scores)
+    s = np.maximum(np.asarray(scores, dtype=np.float64), 1e-12)
+    if n <= 2:
+        return s.copy()
+    order = np.argsort(np.asarray(u_coords, dtype=np.float64))
+    ordered = s[order]
+    sm = np.empty_like(ordered)
+    sm[0] = 0.75 * ordered[0] + 0.25 * ordered[1]
+    sm[-1] = 0.25 * ordered[-2] + 0.75 * ordered[-1]
+    if n > 2:
+        sm[1:-1] = 0.25 * ordered[:-2] + 0.50 * ordered[1:-1] + 0.25 * ordered[2:]
+    out = np.empty_like(s)
+    out[order] = sm
+    return np.maximum(out, 1e-12)
+
+
+def jittered_stratified_quantiles(rng, k=9):
+    """Full [0, 1] Latin-hypercube stratified jittered quantiles (zero comb spikes, zero boundary dead-zone)."""
+    edges = np.arange(int(k), dtype=np.float64)
+    u = (edges + rng.uniform(0.0, 1.0, size=int(k))) / float(k)
+    return np.clip(u, 1e-4, 1.0 - 1e-4)
 
 
 def find_continuous_axes(candidate, backend):
@@ -221,10 +247,11 @@ class BifurcationSynthesis:
             mean_dose_u_gain_ratio=1.0,
         )
 
-    def _plan_single_axis_bif(self, domain, candidates, signatures, bank_view, chosen_idx, u_power):
+    def _plan_single_axis_bif(self, domain, candidates, signatures, bank_view, chosen_idx, u_power, *, smooth_jitter=False):
         backend = domain.proposals.backend
         defaults = domain.proposals.defaults
         param_keys = backend.PARAM_KEYS
+        tau_eff = 1.0 if smooth_jitter else self.dose_tau
 
         per_target_options = []
         eval_params, eval_y0 = [], []
@@ -236,17 +263,19 @@ class BifurcationSynthesis:
             base_y0 = np.asarray(bank_view.initial[idx], dtype=np.float64)
             base_u = float(u_power[idx])
 
-            options = [(False, base_cand, base_sig, base_p, base_y0, None, base_u)]
+            anchor_entry = (False, -1.0, base_cand, base_sig, base_p, base_y0, None, base_u)
+            fiber_entries = []
             local_sigs = {base_sig}
             axes = find_continuous_axes(base_cand, backend)
             if axes:
                 axis_i = int(self.rng.integers(0, len(axes)))
                 gene, mode, my_touch = axes[axis_i]
-                for u in _SINGLE_AXIS_QUANTILES:
+                u_grid = jittered_stratified_quantiles(self.rng, k=9) if smooth_jitter else _SINGLE_AXIS_QUANTILES
+                for u in u_grid:
                     alpha = float(backend.sample_scaling_factor_sobol(mode, gene, float(u)))
                     built = build_legal_dose_variant(
                         base_cand, gene, mode, my_touch, alpha, backend, defaults, param_keys, self.rng,
-                        paradigm='bif_power_single_axis_synthesis',
+                        paradigm='bif_smooth_single_axis_synthesis' if smooth_jitter else 'bif_power_single_axis_synthesis',
                     )
                     if built is None:
                         continue
@@ -258,8 +287,8 @@ class BifurcationSynthesis:
                     flat_idx = len(eval_params)
                     eval_params.append(p_v)
                     eval_y0.append(y0_v)
-                    options.append((True, cand_v, sig_v, p_v, y0_v, flat_idx, None))
-            per_target_options.append(options)
+                    fiber_entries.append((True, float(u), cand_v, sig_v, p_v, y0_v, flat_idx, None))
+            per_target_options.append((anchor_entry, fiber_entries))
 
         if eval_params:
             dose_u, _ = _forward_ensemble_stats(
@@ -276,23 +305,36 @@ class BifurcationSynthesis:
         has_cont = 0
         u_ratios = []
 
-        for options in per_target_options:
-            if len(options) > 1:
+        for anchor_entry, fiber_entries in per_target_options:
+            if fiber_entries:
                 has_cont += 1
+            base_u = max(float(anchor_entry[7]), 1e-12)
             valid_opts, valid_us = [], []
-            base_u = max(float(options[0][6]), 1e-12)
-            for is_new, cand, sig, p_v, y0_v, flat_idx, orig_u in options:
+
+            _, _, a_cand, a_sig, a_p, a_y0, _, a_u = anchor_entry
+            if a_sig not in planned_sigs and a_sig not in domain.seen and a_sig not in domain.forbidden:
+                valid_opts.append((False, a_cand, a_sig, a_p, a_y0, max(float(a_u), 1e-12)))
+                valid_us.append(max(float(a_u), 1e-12))
+
+            valid_fiber = []
+            for is_new, u_c, cand, sig, p_v, y0_v, flat_idx, _ in fiber_entries:
                 if sig in planned_sigs or sig in domain.seen or sig in domain.forbidden:
                     continue
-                u_val = float(dose_u[flat_idx]) if flat_idx is not None else float(orig_u)
-                valid_opts.append((is_new, cand, sig, p_v, y0_v, max(u_val, 1e-12)))
-                valid_us.append(max(u_val, 1e-12))
+                valid_fiber.append((is_new, u_c, cand, sig, p_v, y0_v, max(float(dose_u[flat_idx]), 1e-12)))
+
+            if valid_fiber:
+                raw_f = [e[6] for e in valid_fiber]
+                eff_f = smooth_fiber_scores([e[1] for e in valid_fiber], raw_f) if smooth_jitter else raw_f
+                for e, w_v in zip(valid_fiber, eff_f):
+                    valid_opts.append((e[0], e[2], e[3], e[4], e[5], float(w_v)))
+                    valid_us.append(float(w_v))
+
             if not valid_opts:
                 continue
             if len(valid_opts) == 1:
                 pick = 0
             else:
-                log_w = self.dose_tau * np.log(np.asarray(valid_us, dtype=np.float64))
+                log_w = tau_eff * np.log(np.asarray(valid_us, dtype=np.float64))
                 log_w -= np.max(log_w)
                 probs = np.exp(log_w)
                 probs /= np.sum(probs)
@@ -317,6 +359,9 @@ class BifurcationSynthesis:
             continuous_axis_targets=has_cont,
             bifurcation_refined_count=refined_count,
             mean_dose_u_gain_ratio=float(np.mean(u_ratios)) if u_ratios else 1.0,
+            jittered_full_range=bool(smooth_jitter),
+            kernel_smoothed=bool(smooth_jitter),
+            effective_dose_tau=tau_eff,
         )
 
     def _plan_multiaxis_coarse_fine_bif(self, domain, candidates, signatures, bank_view, chosen_idx, u_power):
@@ -519,7 +564,9 @@ class BifurcationSynthesis:
         if self.name == 'ours_power_synth':
             planned, extra = self._plan_power_only(candidates, signatures, bank_view, chosen_idx, u_power)
         elif self.name == 'ours_bif_power_synth':
-            planned, extra = self._plan_single_axis_bif(domain, candidates, signatures, bank_view, chosen_idx, u_power)
+            planned, extra = self._plan_single_axis_bif(domain, candidates, signatures, bank_view, chosen_idx, u_power, smooth_jitter=False)
+        elif self.name == 'ours_bif_smooth_synth':
+            planned, extra = self._plan_single_axis_bif(domain, candidates, signatures, bank_view, chosen_idx, u_power, smooth_jitter=True)
         else:
             planned, extra = self._plan_multiaxis_coarse_fine_bif(domain, candidates, signatures, bank_view, chosen_idx, u_power)
 
@@ -530,7 +577,7 @@ class BifurcationSynthesis:
             method=self.name,
             unbiased_bank_size=len(candidates),
             power_beta=self.beta,
-            dose_tau=self.dose_tau,
+            dose_tau=extra.get('effective_dose_tau', self.dose_tau),
             slope_gamma=self.slope_gamma if self.name == 'ours_grad_bif_synth' else 0.0,
             bank_levels=dict(sorted(bank_levels.items())),
             planned_queries=len(planned),

@@ -16,7 +16,8 @@ from ..ours.switch_d2 import SWITCH_D2_GEN_METHODS
 from ..ours.epistemic_d2 import EPISTEMIC_D2_GEN_METHODS
 from ..ours.cebs import CEBS_GEN_METHODS
 from ..ours.bif_synth import BIF_SYNTH_GEN_METHODS
-OUR_METHODS=MECHANISTIC_METHODS+ADAPTIVE_METHODS+DMCED_GEN_METHODS+SWITCH_D2_GEN_METHODS+EPISTEMIC_D2_GEN_METHODS+CEBS_GEN_METHODS+BIF_SYNTH_GEN_METHODS
+from ..ours.drec import DREC_GEN_METHODS
+OUR_METHODS=MECHANISTIC_METHODS+ADAPTIVE_METHODS+DMCED_GEN_METHODS+SWITCH_D2_GEN_METHODS+EPISTEMIC_D2_GEN_METHODS+CEBS_GEN_METHODS+BIF_SYNTH_GEN_METHODS+DREC_GEN_METHODS
 
 
 METHODS=('random_generate','oed_temporal','ogas_round_projected','hggs_projected') + OUR_METHODS
@@ -37,6 +38,9 @@ class GenerationPolicy:
         elif name=='hggs_projected':
             self.controller=MultigridGenetic(seed,hggs)
             self.mean=x.mean(0);self.scale=x.std(0);self.scale[self.scale<1e-8]=1.
+        elif name in DREC_GEN_METHODS:
+            from ..ours.drec import DRECBifSynthesis
+            self.controller=DRECBifSynthesis(name,initial,trajectories,seed)
         elif name in BIF_SYNTH_GEN_METHODS:
             from ..ours.bif_synth import BifurcationSynthesis, PoolModeBifSynthesis, POOL_MODE_GEN_METHODS
             if name in POOL_MODE_GEN_METHODS:
@@ -67,7 +71,7 @@ class GenerationPolicy:
         self.feedback_rows=0;self.refreshed_target=None
 
     def refresh(self,inputs,truth,predictor,target=None):
-        if self.name in ADAPTIVE_METHODS or self.name in DMCED_GEN_METHODS or self.name in SWITCH_D2_GEN_METHODS or self.name in EPISTEMIC_D2_GEN_METHODS or self.name in CEBS_GEN_METHODS or self.name in BIF_SYNTH_GEN_METHODS:
+        if self.name in ADAPTIVE_METHODS or self.name in DMCED_GEN_METHODS or self.name in SWITCH_D2_GEN_METHODS or self.name in EPISTEMIC_D2_GEN_METHODS or self.name in CEBS_GEN_METHODS or self.name in BIF_SYNTH_GEN_METHODS or self.name in DREC_GEN_METHODS:
             self.controller.refresh(inputs,truth,predictor,target);return
         if self.name in OUR_METHODS:
             self.controller.refresh(inputs,truth,predictor)
@@ -100,6 +104,7 @@ class GenerationPolicy:
                                      observed.new_tensor(.01))).mean(1).numpy()
             self.controller.observe(x,difficulty,is_reference=is_reference)
         if self.name in ADAPTIVE_METHODS:self.controller.observe(inputs,truth)
+        if self.name in DREC_GEN_METHODS:self.controller.observe(inputs,truth,predictor)
         self.feedback_rows+=len(x)
 
     def select(self,bank,count):

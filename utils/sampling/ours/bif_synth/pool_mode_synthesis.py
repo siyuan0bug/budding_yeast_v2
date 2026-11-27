@@ -38,11 +38,14 @@ from .synthesis import (
     _SINGLE_AXIS_QUANTILES,
     build_legal_dose_variant,
     find_continuous_axes,
+    jittered_stratified_quantiles,
+    smooth_fiber_scores,
 )
 
 POOL_MODE_GEN_METHODS = (
     'ours_pool_mode_bif_synth',
     'ours_pool_bif_synth',
+    'ours_pool_bif_smooth_synth',
     'ours_pool_mode_bif_v2_synth',
 )
 _MODE_DOSE_QUANTILES = (0.10, 0.30, 0.50, 0.70, 0.90)
@@ -284,12 +287,13 @@ class PoolModeBifSynthesis:
         self._used_anchor_positions.update(int(p) for p in chosen_pos)
         return avail_pos, u_pool, local_chosen, chosen_pos
 
-    def _plan_pool_bif_only(self, domain, plan_count):
-        """ours_pool_bif_synth: Pure pool-anchored 9-pt continuous bifurcation synthesis (preserves modes & composites)."""
+    def _plan_pool_bif_only(self, domain, plan_count, *, smooth_jitter=False):
+        """Pure pool-anchored 9-pt continuous bifurcation synthesis (preserves modes & composites)."""
         backend = domain.proposals.backend
         defaults = domain.proposals.defaults
         param_keys = backend.PARAM_KEYS
         avail_pos, u_pool, local_chosen, chosen_pos = self._select_pool_anchors(plan_count)
+        tau_eff = 1.0 if smooth_jitter else self.tau_dose
 
         per_anchor_fibers = []
         eval_params, eval_y0 = [], []
@@ -303,16 +307,18 @@ class PoolModeBifSynthesis:
                 anchor_meta, anchor_ovr, backend, defaults, param_keys
             )
             local_sigs = {base_sig}
-            entries = []
+            anchor_entry = None
             if (base_sig not in domain.seen and base_sig not in domain.forbidden
                     and not domain.proposals.collides(base_vec)):
-                entries.append((False, base_cand, base_sig, base_p, base_y0, None, anchor_u))
+                anchor_entry = (False, -1.0, base_cand, base_sig, base_p, base_y0, None, anchor_u)
 
+            fiber_entries = []
             axes = find_continuous_axes(base_cand, backend)
             if axes:
                 cont_targets += 1
                 gene, mode, my_touch = axes[int(self.rng.integers(0, len(axes)))]
-                for u in _SINGLE_AXIS_QUANTILES:
+                u_grid = jittered_stratified_quantiles(self.rng, k=9) if smooth_jitter else _SINGLE_AXIS_QUANTILES
+                for u in u_grid:
                     try:
                         alpha = float(backend.sample_scaling_factor_sobol(mode, gene, float(u)))
                     except Exception:
@@ -320,7 +326,7 @@ class PoolModeBifSynthesis:
                     built = build_legal_dose_variant(
                         base_cand, gene, mode, my_touch, alpha,
                         backend, defaults, param_keys, self.rng,
-                        paradigm='pool_anchored_continuous_bifurcation_synthesis',
+                        paradigm='pool_anchored_smooth_bifurcation_synthesis' if smooth_jitter else 'pool_anchored_continuous_bifurcation_synthesis',
                     )
                     if built is None:
                         continue
@@ -332,9 +338,9 @@ class PoolModeBifSynthesis:
                     flat_idx = len(eval_params)
                     eval_params.append(p_v)
                     eval_y0.append(y0_v)
-                    entries.append((True, cand_v, sig_v, p_v, y0_v, flat_idx, None))
+                    fiber_entries.append((True, float(u), cand_v, sig_v, p_v, y0_v, flat_idx, None))
 
-            per_anchor_fibers.append((anchor_u, entries))
+            per_anchor_fibers.append((anchor_u, anchor_entry, fiber_entries))
 
         if eval_params:
             var_u, _ = _forward_ensemble_stats(
@@ -351,17 +357,30 @@ class PoolModeBifSynthesis:
         kept_anchor = 0
         u_ratios = []
 
-        for anchor_u, entries in per_anchor_fibers:
-            valid_e, valid_u = [], []
-            for is_new, cand, sig, p_v, y0_v, flat_idx, orig_u in entries:
+        for anchor_u, anchor_entry, fiber_entries in per_anchor_fibers:
+            valid_fiber = []
+            for is_new, u_c, cand, sig, p_v, y0_v, flat_idx, _ in fiber_entries:
                 if sig in planned_sigs or sig in domain.seen or sig in domain.forbidden:
                     continue
-                uv = max(float(var_u[flat_idx]) if flat_idx is not None else float(orig_u), 1e-12)
-                valid_e.append((is_new, cand, sig, p_v, y0_v, uv))
-                valid_u.append(uv)
+                valid_fiber.append((is_new, u_c, cand, sig, p_v, y0_v, max(float(var_u[flat_idx]), 1e-12)))
+
+            valid_e, valid_u = [], []
+            if anchor_entry is not None:
+                _, _, a_cand, a_sig, a_p, a_y0, _, a_u = anchor_entry
+                if a_sig not in planned_sigs and a_sig not in domain.seen and a_sig not in domain.forbidden:
+                    valid_e.append((False, a_cand, a_sig, a_p, a_y0, max(float(a_u), 1e-12)))
+                    valid_u.append(max(float(a_u), 1e-12))
+
+            if valid_fiber:
+                raw_f = [e[6] for e in valid_fiber]
+                eff_f = smooth_fiber_scores([e[1] for e in valid_fiber], raw_f) if smooth_jitter else raw_f
+                for e, w_v in zip(valid_fiber, eff_f):
+                    valid_e.append((e[0], e[2], e[3], e[4], e[5], float(w_v)))
+                    valid_u.append(float(w_v))
+
             if not valid_e:
                 continue
-            pick = _sample_power_weighted(valid_u, self.tau_dose, self.rng)
+            pick = _sample_power_weighted(valid_u, tau_eff, self.rng)
             is_new, cand, sig, p_v, y0_v, chosen_u = valid_e[pick]
             new_index = domain.next_index
             domain.next_index += 1
@@ -395,7 +414,9 @@ class PoolModeBifSynthesis:
             available_pool_anchors=len(avail_pos),
             continuous_axis_targets=cont_targets,
             total_dose_variants_scored=len(eval_params),
-            tau_dose=self.tau_dose,
+            tau_dose=tau_eff,
+            jittered_full_range=bool(smooth_jitter),
+            kernel_smoothed=bool(smooth_jitter),
             planned_queries=len(planned),
             planned_levels=dict(sorted(planned_levels.items())),
             bifurcation_refined_count=dose_refined,
@@ -824,7 +845,9 @@ class PoolModeBifSynthesis:
     def _plan_batch(self, domain, plan_count):
         domain.verify()
         if self.name == 'ours_pool_bif_synth':
-            self._plan_pool_bif_only(domain, plan_count)
+            self._plan_pool_bif_only(domain, plan_count, smooth_jitter=False)
+        elif self.name == 'ours_pool_bif_smooth_synth':
+            self._plan_pool_bif_only(domain, plan_count, smooth_jitter=True)
         elif self.name == 'ours_pool_mode_bif_v2_synth':
             self._plan_pool_mode_v2(domain, plan_count)
         else:

@@ -1,12 +1,12 @@
 # Mutant-aware sampling研究记录：假设、证据与决策
 
-最后整理：2026-11-25。范围：当前可核验报告支持的Budding/FNO采样研究，包含早期ours、2026-11-22至25日的机制探究、统计量控制与R21–R27查询合成推进。不是成功方法宣传稿，也不是全部历史运行的逐条日志。
+最后整理：2026-11-26。范围：当前可核验报告支持的Budding/FNO采样研究，包含早期ours、2026-11-22至26日的机制探究、统计量控制与R21–R28主动采样/查询合成推进。不是成功方法宣传稿，也不是全部历史运行的逐条日志。
 
 本记录中的“思考过程”指可审查的研究理由：为什么提出假设、怎样隔离因素、观察到什么、因此保留或停止什么。早期精确执行时间或缺失协议不凭对话补造；日期优先采用原报告日期。详细指标和样本预测不复制到本文，通过证据链接回查。
 
 ## 接手先读：当前快照
 
-- 最新已完成：**R26 首批 5/9 项完成并归档（`ours_bif_power_synth` 在 `seed 123/1024` 两 seed 上双线优于 `Power/LCMD/Random`，`ours_grad_bif_synth` 保留作次要消融参考，`ours_pool_mode_bif_synth` v1 已查明复合体误拆与高振幅劫持两处缺陷）**；**当前后台运行中：R27 方案 B（8 项任务分三卡三会话：`r27_gpu0` 4 并发、`r27_gpu4` 与 `r27_gpu7` 严格独占单并发，补齐 `ours_bif_power_synth seed_42` 并三 seed 验证纯池锚定 `ours_pool_bif_synth` 与复合体安全/尺度归一化 `ours_pool_mode_bif_v2_synth`）**。队列运行期间严禁修改任何 Python 源码。
+- 最新已完成：**R28 双线三 Seed 终验（`dual_r28_multiseed_20261125`）全部 12/12 项完成（0 失败）**，`ours_drec_pool` 成为全项目首个 3-seed `real Mean MAE` 胜 `Power`（`0.16137` vs `0.16182`）并横扫 `Real Corr (0.9023)` / `Synth MAE (0.2501, -5.1%)` / `Synth MSE (50.68, -18%, 3/3 胜)` 与全五轮学习曲线。**当前后台运行中：R29 Prospective OOS-DREC 完整矩阵（`oos_drec_r29_multiseed_20261126`，6 方法 × 3 seeds = 18 runs，在空闲 GPU 1–3 运行，严禁修改任何 Python 源码）**。
 - 最新用户决定（2026-11-25）：固定 mutation 数据底座与 126 株 real 评测目标，按三 seed（`42/123/1024`）正式验证；保留 `ours_grad_bif_synth` 思路但不作主攻；在未获完整三 seed 稳定胜出前不提前宣称方法定型。不要照历史建议重启已结束分支。
 - 机器可读状态：[current_state.json](current_state.json)；跨平台入口：[RESEARCH_HANDOFF.md](README.md)。原报告及checkpoint身份优先于聊天摘要。
 - 早期“下一方向已同意”是历史决策，后续R13—R26已执行；不能当作最新运行状态。
@@ -55,7 +55,9 @@
 | R24 | Epistemic-$D^p$（$p\in\{0.5,1.0\}$）固定池与无偏合法合成能否三seed全面胜Power/LCMD/Random？ | 8/8完成：`d1_pool`胜合成MAE/real中位与Corr但三组real均值MAE均输Power(0.1719/0.1793/0.1886 vs 0.1618)；查明`d^p`饿死L1/L2 | 正式终止`Power×d^p`路线；转向R25 CEBS（阶数守恒+0-ODE上位性+分岔剂量合成） |
 | R25 | CEBS（阶数边际守恒+0-ODE虚拟非线性上位性+0-ODE连续强度分岔合成）能否同时击败原版Power与分层Power？ | 3/3完成：模块1/2在10k为负向(`0.1661/0.1739`)；唯有模块3分岔合成大胜（全历史最优`val_error 0.1866`/`test_loss_synth 0.1843`/real中位MSE `0.3217` -26.8%、逐株71/126胜Power） | 不扩R25原版；淘汰模块1/2，建议R26测试纯净“无偏Power拓扑+0-ODE连续分岔边界合成” |
 | R26 | 池锚定混合模式切换+分岔合成与纯连续分岔合成能否在三seed同时击败固定池Power？ | 首批5/9完成（4项因旧目录残余快速退出）：`ours_bif_power_synth`两seed均值real MAE `0.16049`/synth MAE `0.25171`双线领先Power(`0.16757`/`0.26134`)；`ours_grad_bif_synth`略弱保留参考；`pool_mode` v1查明误拆复合体与振幅劫持两处缺陷 | 补齐`ours_bif_power_synth` `seed_42`，并推进R27纯池连续分岔与修复版跨模式分岔 |
-| R27 | 纯池锚定连续分岔（0池外生成器）与复合体安全+尺度归一化门控跨模式分岔能否三seed稳定胜Power？ | 方案B共8项已在GPU 0（4并发）与独占GPU 4/7（严格单并发）启动中 | 等待全部完成并汇总完整三seed对照表，再判断是否稳定有效 |
+| R27 | 纯池锚定连续分岔（0池外生成器）与复合体安全+尺度归一化门控跨模式分岔能否三seed稳定胜Power？ | 8/8完成（全4方法齐三seed）：126株总real MAE未胜Power(0.1618)，但`bif_power`拿下Non-P5b(113株) `0.1265`/Corr `0.8988`/`test_real 0.1997`/逐株201/378胜；`pool_bif`拿下synth MAE `0.2599`/MSE `55.81`/real Rel `1.114`全场第一；查明P5b失分源于9点离散化(`uniq=9`)与`tau=2.0`上端点堆积；`mode_v2`因`u_rel`抽走P5a/P5b淘汰 | 淘汰`u_rel`模式切换；推进R28路线1+路线2双线三seed验证 |
+| R28 | 路线1（全`[0,1]`分层抖动+3点核平滑+`tau=1.0`分岔）与路线2（闭式双残差校准DREC固定池与联合旗舰）能否三seed全面击败Power？ | 12/12完成：`ours_drec_pool`(Track A)成为项目首个3-seed real MAE胜Power(`0.16137` vs `0.16182`)并横扫Real Corr(`0.9023`)/Synth MAE(`0.2501`, -5.1%)/MSE(`50.68`, -18%, 3/3胜)与全五轮学习曲线；查明10k仅1/3胜源于`alpha_u=0.5`削弱`cdc20_ko/cdh1_ko`；平滑分岔因均值回归稀释(`gain_ratio=0.82–0.87`)反弱于R27 | 淘汰无条件`tau=1.0`替换；主攻`OOS-DREC`（累计样本外前瞻残差校准） |
+| R29 | Prospective OOS-DREC（累计样本外前瞻双残差校准 + 无硬编码`alpha_u`纯残差代理 + 消融 + 单调门控分岔）能否在三seed（≥2/3或3/3胜）全面击败Power？ | 只读5k探针证实：改动①(`U^1.0`)为负向淘汰；改动②(`OOS-Cum`)及纯岭回归代理(`alpha_u=0`)同时拉升MAE(+36%)/MSE(+90%)/L1(+40%)/L2(+21%)/cdc20(+32%)/P5b(+44%)；6方法×3seed=18项已在GPU 1–3启动中 | 等待全部18项完成并汇总完整三seed对照与消融表 |
 
 证据类型分开使用：①已完成的多seed终评；②单seed控制；③固定checkpoint短程探针；④只读误差分解；⑤待验证设想。它们不能放进一个同预算主榜单。本文中“阴性/未通过”仅针对该实现与协议，不是证明所有同类方法无效。
 
@@ -486,3 +488,91 @@ R04/R05不读取real或正式holdout标签；R09/R10/R11仅用既定合成反馈
   - **`tmux` 会话 `r27_gpu4`**（独占卡 GPU 4 严格单并发串行 `--jobs-per-gpu 1`，批次 `/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu4_20261125`）：`ours_bif_power_synth`（`42`）→ `ours_pool_mode_bif_v2_synth`（`123`）；
   - **`tmux` 会话 `r27_gpu7`**（独占卡 GPU 7 严格单并发串行 `--jobs-per-gpu 1`，批次 `/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu7_20261125`）：`ours_pool_mode_bif_v2_synth`（`1024`）→ `ours_grad_bif_synth`（`42`）；
   - 三队列共用 `--max-jobs 6 --io-concurrency 2` 全局资源锁与 `exclusive_gpu_{4,7}.lock` 独占保护，100 GiB 内存底线，运行期间严禁修改 `.py` 源码。
+
+### R27 完成后的完整三 Seed 终评与根因归因（2026-11-25，Antigravity 写回）
+
+- **完成核验**：三组队列 **8/8 项全部 `exit=0` 完成（0 失败）**，`r27_gpu0` 耗时 3h35m、`r27_gpu4` 4h56m、`r27_gpu7` 5h01m，主机可用内存始终 >653 GiB，ODE 成功率 99.98%–100%。连同 R26 已完成项，全部 4 组 Track C 方法均已具备完整三 seed（`42/123/1024`）正式成绩。
+- **完整三 Seed（`42/123/1024`）核心对表（`real` 126 株 / `mutation_test` 5,000 条）**：
+  - `power`：real MAE **`0.16182±0.00829`**（Non-P5b 113 株 `0.13133` / P5b 13 株 **`0.42678`**）/ Rel `1.2654` / Corr `0.8977` / `test_loss_real 0.20162`；synth MAE `0.26355` / MSE `61.82` / `val_error 0.18658`。
+  - `lcmd`：real MAE `0.16705±0.00236` / Rel `5.2565`；synth MAE `0.26801` / MSE `65.37`。
+  - `random`：real MAE `0.17193±0.00497` / Rel `5.5606`；synth MAE `0.27733` / MSE `81.25`。
+  - **`ours_bif_power_synth`（综合最强，仅差 P5b 13 株未过总均值门槛）**：real MAE `0.16568±0.01153`（胜 LCMD/Random，差 Power `0.00386`），但拿下**全历史第一 `val_error (0.18471)`、`test_loss_real (0.19974)`、`real Corr (0.8988)`、113 株 Non-P5b real MAE (`0.12651`，比 Power 低 3.7%)、`TrimTop5 (0.13275)`、`P90 (0.31133)`**，synth MAE `0.26106`（2/3 seed 胜 Power），逐株胜 Power **201/378（53.2%，3/3 seed 均过半）**。
+  - **`ours_pool_bif_synth`（0 池外拓扑生成器）**：拿下**全场第一 `mutation_test` MAE（`0.25993`，2/3 seed 胜 Power）与 MSE（`55.81`，-9.7%）**、**全场最低三 seed `real Rel L2`（`1.1144`，-11.9%，`seed_1024` 降至 `0.9564` 且 `real MAE = 0.15889`）**，113 株 Non-P5b（`0.12957`）与 R1–R3 全程领先 Power，但 13 株 P5b 飙至 `0.54351`（仅 `seed_123` 单株 `62_GAL-CLB2-dbΔ` 达 `3.118` 即拉高均值 `+0.01898`），导致总 real MAE 为 `0.17228±0.00975`。
+  - `ours_grad_bif_synth`（次要参考）：real MAE `0.17123±0.01792`（方差最大，`seed_42=0.15423`、`123=0.16346`、`1024=0.19600`），synth MAE `0.26780`。
+  - `ours_pool_mode_bif_v2_synth`（淘汰）：real MAE `0.17431±0.00310`（0/3 seed 胜 Power）、synth MAE `0.27154`（0/3）。10k 表型诊断证实 `u_rel = Var / (mean^2 + 0.5^2)` 反向惩罚了高振幅 `P5a/P5b`，每 seed 净抽走 **400–550 条 `P5a/P5b` 难样本**转入易分裂 `P1/P2`。**正式淘汰 `u_rel` 门控模式切换。**
+- **决定性根因发现（为什么纯连续分岔在 113 株 Non-P5b 与 5,000 合成测试全面大胜、却只在 13 株 P5b 上丢分？）**：
+  1. **固定 9 点离散梳状塌缩（`uniq = 9`）+ 边界 6% 死区**：所有 ~6,400 条精修样本沿每条连续轴完全塌缩在 9 个固定浮点值 `(0.06, 0.17, ..., 0.94)` 上，且 `[0, 0.06)` 与 `(0.94, 1.0]` 零精修覆盖；
+  2. **裸 `U_power^2`（`tau_dose = 2.0`）叠加 2 成员 1-df 噪声引发上端点堆积**：在 `GAL-OE / MC` 上将 **26%–38%** 样本堆到最高点 `u=0.94`（`CDC20:GAL-OE` 仅最高两点占 59%，`CLB2[GAL-OE]+db` 复合 `ksb2p` 中位数被上推 `+36%`），损害极端 `P5b` 连续插值。
+- **决策（待用户确认下一步）**：严格执行事前判据——当前尚未在 126 株三 seed `real Mean MAE` 上击败 `Power (0.16182)`，不宣称方法定型；建议 R28 做最小、最干净的一步修复验证：**去离散化分层随机区间（Full `[0,1]` Latin-Hypercube Jittered Fibers）+ 1-df 纤维局部核平滑降噪 + 温和 $\tau_{\text{dose}}=1.0$（消除上端点堆积）**，直接检验能否同时保住 Non-P5b/Synth/Rel L2 大胜并把 P5b 误差压回 Power 以下。
+- **证据**：[R27 完整三 Seed 分析报告](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/bif_r27_multiseed_20261125/report.md)、[GPU0 批次](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu0_20261125/tasks.json)、[GPU4 批次](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu4_20261125/tasks.json)、[GPU7 批次](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu7_20261125/tasks.json)。
+
+## R28：路线 1（去离散化平滑分岔）与路线 2（双残差校准 DREC）三 Seed 双线终验（2026-11-25，用户批准两条路线同时启动）
+
+- **前置只读训练侧探针验证（0 训练、0 test/real 访问，Power `seed_42` `round_00 (2k)` 与 `round_02 (6k)` 3,000 条未见训练侧候选）**：
+  - 仅用已查询训练集 $\mathcal{D}_t$ 的持久双残差（归一化 `Rel L2` 与物理 `MAE`），在 `[预测轨迹统计特征 F(x), 末层潜空间随机草图 L(x), log(U_power)]` 上拟合 0.05 秒闭式 Ridge 代理（$\lambda=0.08 N_t$）：
+  - 在 `round_02` 3,000 条未见候选上，单指标闭式代理将物理 MAE 相关性从 Power 的 `0.549` 提至 **`0.800`**、归一化 Rel 相关性从 `0.595` 提至 **`0.864`**；
+  - 双残差校准分数 $S_{\text{DREC}}(x)=U(x)^{0.5}\cdot \hat{r}_{\text{rel}}(x)^{1.0}\cdot \hat{r}_{\text{mae}}(x)^{0.5}$（中位归一化并截断于 `[0.1, 10]`）在 `round_00` 和 `round_02` 均全面碾压纯 `Power`（`round_00`：$\rho(\text{MAE})\ 0.451\to 0.572$、$\rho(\text{Rel})\ 0.504\to 0.657$、随机选样真实 MAE `+45.1%`、MSE `+161%`、`P5b` 捕获 `15.0%→21.3%`；`round_02`：$\rho(\text{MAE})\ 0.547\to 0.647$、$\rho(\text{Rel})\ 0.582\to 0.694$、真实 MAE `+28.2%`、MSE `+38.2%`、Rel `+11.3%`，且 `L1/L2/L3 = 4/19/277` 与 Power 完全一致、零低阶饥饿！）。
+- **四组三 Seed 完整验证矩阵（`seed 42 / 123 / 1024`，共 12 runs，冻结五轮协议 `2k→10k`）**：
+  1. **`ours_drec_pool`（路线 2A，Track A 固定池主法）**：纯固定池 AL（0 新 ODE、0 池标签读取、0 基因硬编码，跨系统通用），直接以 $S_{\text{DREC}}$ + 随机 Power 采样（$\beta=1.0$）正面挑战固定池 `Power (0.16182)`；
+  2. **`ours_drec_bif_synth`（路线 1+2 联合旗舰，Track C 纯池锚定）**：0 池外拓扑生成器、0 读 pool 标签！用 $S_{\text{DREC}}$ 从无标签 100k pool 选锚点，再沿连续轴做全 `[0,1]` 分层抖动 9 点纤维 + 3 点局部核平滑 `[0.25, 0.5, 0.25]` + $\tau_{\text{dose}}=1.0$ 分岔合成；
+  3. **`ours_pool_bif_smooth_synth`（路线 1B，Track C 纯池锚定去离散化修复）**：修复 R27 `ours_pool_bif_synth` 的固定 9 点梳状塌缩与 `tau=2.0` 上端点堆积（改为全 `[0,1]` 分层抖动 + 3 点核平滑 + $\tau_{\text{dose}}=1.0$）；
+  4. **`ours_bif_smooth_synth`（路线 1A，Track C 池外 24k 去离散化修复）**：同理修复 R27 最强项 `ours_bif_power_synth`。
+- **事前成功判据**：至少一项 R28 方法（Track A `ours_drec_pool` 或 Track C 任一主法）在完整三 seed（`42/123/1024`）均值上同时满足：(a) `real Rel L2 < 1.5`；(b) 126 株 `real` 总均值 MAE（以及 Non-P5b 与 `mutation_test` MAE）稳定击败 `Power (0.16182 / 0.26355)`、`LCMD` 与 `Random`，且至少 2/3 seed 胜出。
+- **实现与资源配置**：代码 `utils/sampling/ours/drec/{__init__,surrogate,selector,synthesis}.py`、`utils/sampling/ours/bif_synth/{synthesis,pool_mode_synthesis}.py`、`utils/sampling/registry.py`、`scripts/launch/run_sampling_extensions.py`（`--suite dual_r28`），单测 `tests/test_drec_r28.py`；批次目录 `/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/dual_r28_multiseed_20261125`，后台 `tmux` 会话 `r28_dual`（按用户授权使用当前空闲共享卡 GPU 1–3：`--gpus 1 2 3 --initial-jobs 6 --max-jobs 9 --jobs-per-gpu 3 --gpu-free-gib 12.0 --io-concurrency 2`，100 GiB 系统内存保留，运行期间严禁修改 `.py` 源码）。
+
+### R28 完成后的完整三 Seed 终评与决定性归因（2026-11-26，Antigravity 写回）
+
+- **完成核验**：12/12 项全部 `exit=0` 完成（0 失败，总耗时 19,922s = 5h32m，主机可用内存始终 ≥ 643 GiB；Track C 合计 72,000/72,002 次 ODE 成功，99.997%）。
+- **完整三 Seed（`42/123/1024`）核心成绩（`real` 126 株 / `mutation_test` 5,000 条）**：
+  - `power`：real MAE `0.16182±0.00829`（Non-P5b `0.13133` / P5b `0.42678`）/ Core-9 `0.43818` / MSE `2.973` / Rel `1.2654` / Corr `0.8977`；synth MAE `0.26355±0.01118` / MSE `61.82` / Corr `0.8376`。
+  - **`ours_drec_pool`（Track A 固定池主法，重大突破！）**：
+    - **项目历史首个在 3-seed 126 株 `real Mean MAE` 上击败 `Power` 的算法**：**`0.16137±0.01013`**（其中 `seed_1024 = 0.14831`，创全项目单 seed 历史最优，比 Power 低 `-12.5%`）；
+    - **全历史第一**：`Real Corr = 0.9023`（首个破 0.90）、`Core-9 MAE = 0.43622`、`5,000 Synth MAE = 0.25014±0.00379`（`-5.1%` 且方差缩小 3×）、`Synth MSE = 50.68`（`-18.0%`，**3/3 seed 全胜**）、`Synth Corr = 0.8494`；
+    - **全五轮学习曲线全程击败 `Power`**：`Real MAE`（R1–R4：`0.3385 / 0.2343 / 0.2026 / 0.1614` vs `0.3638 / 0.2515 / 0.2176 / 0.1618`，R2/R3 分别低 `-6.8%/-6.9%`）、`Real Rel L2`（R2/R3：`4.25 / 2.43` vs `8.91 / 7.55`，提前两轮压降 52%/68%）、`Synth MAE` 全程领先；
+    - **零低阶饥饿**：3-seed 均值 `L1=59.3 / L2=958.7 / L3=8982.0`（与 Power `57.7 / 975.7 / 8966.7` 几乎一致）；无任何蛋白硬编码却自动大幅加密 `clb2_oe (+27%) / clb2_db (+20%) / P5b (1476→1561)`，将 Power 最差株 `#50 GAL-CLB2` 砍掉 `-44.5%`（`1.087→0.603`）、`#74` 砍掉 `-43.4%`。
+    - **唯一剩余短板（按事前 ≥2/3 胜判据需继续打磨）**：10k `real MAE` 仅 1/3 seed 胜（`s42: 0.1628`、`s123: 0.1730`）。10k 突变谱精准查明：`alpha_u=0.5` 开方削弱了离散 KO 尖峰，且训练集内拟合 MAE 残差偏向高幅值连续轨迹，导致 **`cdh1_ko (-354: 1918→1564)` 与 `cdc20_ko (-204: 1264→1060)` 被低采**，直接引发 `s42` 失分前三名全部为 `cdc20` 突变体（`#71/#102/#75`）。
+  - **路线 1 与联合版（Track C 无条件平滑替换全面弱于预期，证伪 R27 假说）**：
+    - `ours_bif_smooth_synth`（`rMAE 0.16955`, `P5b 0.509`, `sMAE 0.2695`）弱于 R27 `ours_bif_power_synth`（`0.16568 / 0.506 / 0.2611`）；
+    - `ours_pool_bif_smooth_synth`（`rMAE 0.17829`, `P5b 0.608`）弱于 R27 `ours_pool_bif_synth`（`0.17228 / 0.544`）；
+    - `ours_drec_bif_synth`（`rMAE 0.17336`, `P5b 0.496`, `sMAE 0.2548`）明显弱于同锚点选择器的 `ours_drec_pool`（`0.16137 / 0.444 / 0.2501`）。
+    - **决定性机制证明**：`ours_drec_bif_synth` 四轮 `mean_score_gain_ratio` 全部 `< 1.0`（`0.822 / 0.835 / 0.875 / 0.858`）！被选中的池内锚点本身就处在极端/高误差剂量上，扔掉原剂量再按平坦 `tau=1.0` + 3 点平滑重抽触发了**均值回归稀释（Regression to the Mean）**，把 DREC 选出的高价值分数白白打折 15%，`P5b` 数量从 1,561 掉回 1,481。
+- **决策（待用户确认 R29）**：正式淘汰无条件 `tau=1.0` 平滑替换分支；**将主攻方向锁定至 Track A `DREC` v2（跨系统通用、0 额外 ODE，解决 `alpha_u=0.5` 削弱 KO 与训练集内残差过拟合，力争在 Budding 3/3 seed 稳定大胜 `Power` 并直推 Fission 跨系统验证）**；若保留 Track C 分岔合成，则必须改为**“含原锚点的严格增益门控单调精修（Anchor-Inclusive Monotonic Refinement）”**，绝不让精修后分数低于原锚点。
+- **证据**：[R28 双线三 Seed 完整分析报告](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/dual_r28_multiseed_20261125/report.md)、[批次任务清单](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/dual_r28_multiseed_20261125/tasks.json)。
+
+## R29：Prospective OOS-DREC 样本外前瞻双残差校准家族与单调门控分岔三 Seed 完整矩阵（2026-11-26，已获用户批准启动）
+
+- **前置 5,000 未见候选只读探针关键验证（0 训练、0 test/real 访问，Power `seed_42` `round_01/02`）**：
+  1. 证伪 `alpha_u = 1.0` 改动：① 将 `U_power` 恢复至 `1.0` 次方导致未见 MAE/MSE 捕获大跌 `-13%/-25%`，`L1/L2` 跌破 Power，立刻淘汰；
+  2. 实锤内样本差异化记忆偏置：`cdc20_ko` (`OOS/In Rel = 2.29×`) 与 `clb2_db` (`2.43×`) 在训练集内被过拟合记忆的程度显著高于 `clb2_oe` (`2.12×`)；
+  3. 证实累计样本外前瞻残差（`OOS-Cum`）与纯岭回归自适应权重（`alpha_u = 0.0`，让岭回归直接从样本外误差中学习 `log U` 最优指数）：
+     - `OOS-DREC (0.5/1.0/0.5)`：未见 MAE `+26.5%`、MSE `+50.7%`、`L1 (5.7)`/`L2 (95.8)` 反超 Power (`5.5/91.8`)、`cdc20_ko +22.8%`、`P5b +37.2%`；
+     - `OOS-Pure (0.0/1.5/0.5, clip=[0.05, 50])`：未见 MAE **`+35%`**、MSE **`+90%`**、`L1 +40% (7.7)`、`L2 +21% (111.1)`、`cdc20_ko +32% (114.8)`、`P5b +44% (168.4)`、`cdh1_ko +20% (147.6)`，`rRel = 0.777`（`Hyb-Pure` 达 `0.807`、`pRel = 9.43`）！
+- **六组三 Seed 完整实验矩阵（`seed 42 / 123 / 1024`，共 18 runs，冻结五轮协议 `2k→10k`）**：
+  1. **`ours_oos_drec_pool`（Track A 主力 #1）**：累计样本外前瞻双残差 `OOS-Cum` + `U^0.5 * r_rel^1.0 * r_mae^0.5`（单变量隔离 OOS vs R28 In-Sample）；
+  2. **`ours_hyb_drec_pool`（Track A 主力 #2）**：50/50 内样本 + 样本外前瞻几何混合（偏差-方差折中，`MSE` 相关性全场最高 `0.7844`）；
+  3. **`ours_oos_pure_drec_pool`（Track A 探针冠军 #3）**：纯样本外双残差代理 `r_rel^1.5 * r_mae^0.5`（`alpha_u=0.0`，由 Ridge 自动学 `log U` 权重，零手工 `alpha_u` 超参）；
+  4. **`ours_hyb_pure_drec_pool`（Track A 探针冠军 #4）**：纯 50/50 混合双残差代理 `r_rel^1.5 * r_mae^0.5`（`alpha_u=0.0`，最高 `rRel = 0.807`）；
+  5. **`ours_oos_rel_drec_pool`（Track A 核心消融 #5）**：仅用单残差 `Rel L2`（`gamma_mae=0.0`），直接回答审稿人“是否必须双残差”的消融检验；
+  6. **`ours_oos_drec_monobif_synth`（Track C 严格单调门控分岔 #6）**：0 池外拓扑生成器、0 池标签，用 `OOS-DREC` 选锚点，仅当平滑纤维峰值得分严格超过 `1.25 × anchor_score` 时才替换精修（保证 `gain_ratio >= 1.0`，根治 R28 均值回归稀释）。
+- **事前成功判据**：至少一项 R29 主法在完整三 seed（`42/123/1024`）上同时满足：(a) 126 株 `real Rel L2 < 1.5`（零爆炸）；(b) 126 株 `real Mean MAE` 与 5,000 `mutation_test MAE/MSE` 均击败 `Power (0.16182 / 0.26355 / 61.82)`、`LCMD` 与 `Random`，且在 `real Mean MAE` 上至少 `2/3` seed 胜出。
+- **实现与资源配置**：代码 `utils/sampling/contracts.py`、`utils/sampling/benchmark/runner.py`、`utils/sampling/ours/drec/{surrogate,selector,synthesis,__init__}.py`、`utils/sampling/generation/policies.py`、`utils/sampling/registry.py`、`scripts/launch/run_sampling_extensions.py`（`--suite oos_drec_r29`），单测 `tests/test_oos_drec_r29.py`；批次目录 `/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/oos_drec_r29_multiseed_20261126`，后台 `tmux` 会话 `r29_oos_drec`（空闲共享卡 GPU 1–3：`--gpus 1 2 3 --initial-jobs 6 --max-jobs 9 --jobs-per-gpu 3 --gpu-free-gib 12.0 --io-concurrency 2`，100 GiB 系统内存保留，运行期间严禁修改 `.py` 源码）。
+
+### R29 完成后的完整三 Seed 终评与决定性消融归因（2026-11-26，Antigravity 写回）
+
+- **完成核验**：18/18 项全部 `exit=0` 完成（0 失败，总耗时 `25,819s` = 7h10m，结束时主机可用内存 `632.1 GiB`，`memory_guard_aborted=False`；Track C `ours_oos_drec_monobif_synth` 24,000/24,000 次 ODE 100% 成功）。
+- **完整三 Seed（`42/123/1024`）核心成绩对照**：
+  - `power`：rMAE `0.16182±0.00829`（Non-P5b `0.13133` / P5b `0.42678`）/ rMSE `2.973` / rRel `1.265` / rCorr `0.8977` / sMAE `0.26355±0.01118` / sMSE `61.82`。
+  - **`ours_drec_pool`（R28，仍为综合 #1）**：rMAE **`0.16137±0.01013`**（Non-P5b **`0.12891`** / P5b `0.44356`）/ Core-9 **`0.43622`** / rRel `1.284` / rCorr **`0.9023`** / sMAE **`0.25014±0.00379`** / sMSE `50.68` / sCorr **`0.8494`**，全五轮（`4k/6k/8k/10k`）学习曲线全程领先 `Power`。
+  - **`ours_oos_drec_pool`（R29）**：rMAE `0.16616±0.00366`（跨 seed 方差比 Power 低 `2.3×`、比 R28 低 `2.8×`，且 **`2/3` seed 胜 Power**：`s123: 0.16506<0.16567`、`s1024: 0.16233<0.16948`）/ P5b **`0.42749`**（追平 Power `0.42678`，`#50 GAL-CLB2` 砍掉 `-56.2%`）/ rRel **`1.187`**（胜 Power）/ sMAE `0.25502` / sMSE **`48.46`**（`-21.6%`）；但 Non-P5b 退至 `0.13610`（`MedMAE 0.11535`, `val 0.18879`）。
+  - **`ours_hyb_drec_pool`（R29）**：rMAE `0.16745±0.01045`（Non-P5b `0.12935` 胜 Power），创**全项目最高逐株胜率 `205/378 = 54.2%`**（`s42: 74/126, s1024: 70/126`）、**Track A 最低 `Real Rel L2 = 1.127`** 与**最低 `MacroRel = 0.3097`**，仅因 3 株 P5b（`#62/#71/#75`）拉高均值。
+  - **`ours_oos_pure_drec_pool` / `ours_hyb_pure_drec_pool`（`alpha_u=0.0`）**：R1（4k）阶段惊艳暴降至 **`rMAE = 0.2902`**（vs Power `0.3638`、R28 `0.3385`，因 2k 时纯双残差多采 `L1/L2`）；但中后期缺显式 `U_power^0.5` 导致 `CDH1[KO]` 掉至 `848.7 / 836.0`（vs Power `1004.7`），立刻引发**零通道 `Rel L2` 爆炸（`5.383 / 8.890`，`>20` 达 26–27 株）**与 10k `rMAE` 退步（`0.1739 / 0.1709`）。
+  - **`ours_oos_rel_drec_pool`（单残差 `gamma_mae=0.0`）**：`P5b` 选样崩塌至 `1,129.7`（比随机 100k 池 `1,149.3` 还少！），`P5b MAE` 飙升至 **`0.59642`**、`rMAE` 崩塌至 **`0.18288`**、`rMSE 4.993`、`sMAE 0.2890 / sMSE 76.56`。
+  - **`ours_oos_drec_monobif_synth`（Track C 严格 `1.25×` 单调门控分岔）**：彻底根治 R28 稀释（`mean_score_gain_ratio = 1.34–1.42`，ODE 24,000/24,000 100% 成功），创**全项目历史最低 `Synth MSE = 45.83`（`-25.9%`）与最紧 `Synth MAE std = 0.00291`**；但 126 株 `Real MAE = 0.17281`（`test_loss_real = 0.2152`），证实在本任务上即便严格单调的池外连续剂量精修仍带来对 `real_mutants` 分布的偏移代价。
+- **核心机制与审稿人级消融结论**：
+  1. **铁证 1（双残差缺一不可）**：去掉 `r_mae`（`ours_oos_rel_drec_pool`）令 `P5b` 样本骤降 `-433`、`P5b MAE` 恶化 `+39.5%`，证实归一化 `Rel L2` 与物理 `MAE` 必须联合校准；
+  2. **铁证 2（显式认知方差 `U_power^0.5` 缺一不可）**：去掉显式 `U_power^0.5`（`pure` 两法）令 `CDH1[KO]` 被低采并立刻复发零通道 `Rel L2` 爆炸（`5.38/8.89`），证实平滑 Ridge 无法替代未截顶方差尖峰；
+  3. **铁证 3（累计 OOS 为何修好了 P5b/方差却伤了 Non-P5b）**：10k 谱与 OOS 残差诊断查明两重根因——① **跨轮陈旧漂移 + 特征/目标错期**：`R0 (f_0)` 的原始 OOS 残差是 `R3 (f_3)` 的 `2.2×`（`mae_raw 1.118→0.518`），累计池把旧 `f_0` 已解决的误差回归到 `f_3` 的当前特征上；② **选样偏置（缺失 R0 随机背景）+ 总指数过锐（`0.5+1.0+0.5=2.0`）**：累计 OOS 仅含历轮被选高分样本、不含初始 2k 随机背景，叠加总指数 `2.0` 把 `P3/P4/P5a` 挤压掉 `-607` 条（`val_error 0.1866→0.1888`），拉高 `MedMAE (0.1154)` 与 `Non-P5b (0.1361)`。
+- **决策（正式淘汰单残差 `Rel`-only 与无显式方差 `alpha_u=0.0` 纯代理；待用户拍板下一步）**：
+  - 路线 A（Budding 冲刺 3/3 完胜与统计显著性）：测试**总指数守恒/温控 DREC（如 `0.5/0.5/0.25` 或 `0.5/0.35/0.15`，停止挤压 `P3/P4/P5a`）**、**仅用近轮/含背景锚定 OOS（去陈旧漂移）**或 **R0 温启动**，并把主力方法与 `Power` 扩至 **5 seeds** 检验统计显著性；
+  - 路线 B（跨系统泛化验证）：将零硬编码、零额外 ODE 的 Track A `ours_drec_pool` 直接迁移至 **Fission Yeast** 验证多系统通用性。
+- **证据**：[R29 完整三 Seed 分析报告](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/oos_drec_r29_multiseed_20261126/report.md)、[批次状态](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/oos_drec_r29_multiseed_20261126/status.json)、[批次任务清单](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/oos_drec_r29_multiseed_20261126/tasks.json)。

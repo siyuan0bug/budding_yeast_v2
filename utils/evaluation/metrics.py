@@ -6,6 +6,55 @@ import torch.nn.functional as F
 RELATIVE_L2_METRIC_VERSION = 'physical_sample_channel_rel_l2_smooth_eps001_v3'
 PHYSICAL_RELATIVE_L2_EPS = 0.01
 SAMPLE_CHANNEL_REL_L2_NAME = 'Relative L2'  # One displayed metric; compatibility constant.
+BOUNDED_VRMSE_VAR_FLOOR = 1e-10
+BOUNDED_VRMSE_CAP = 1.0
+BOUNDED_VRMSE_FIT_THRESHOLD = 0.50
+
+
+def channel_reference_scales(targets, var_floor=BOUNDED_VRMSE_VAR_FLOOR):
+    """Frozen per-channel fallback scale for zero-variance trajectories.
+
+    Uses dataset-level std for variables that vary across samples, falling back
+    to dataset-level RMS for globally constant conserved totals (e.g. CDC14T/NET1T),
+    and 1.0 only if a channel is identically zero across every sample and time step.
+    """
+    y = torch.as_tensor(targets, dtype=torch.float64)
+    if y.ndim == 2:
+        y = y[None]
+    if y.ndim != 3 or not torch.isfinite(y).all():
+        raise ValueError('channel_reference_scales requires aligned finite V,T or N,V,T trajectories')
+    g_var = y.var(dim=(0, 2), unbiased=False)
+    g_rms = y.square().mean(dim=(0, 2)).sqrt()
+    scale = torch.where(g_var > var_floor, g_var.sqrt(), g_rms)
+    return torch.where(scale > 1e-12, scale, torch.ones_like(scale))
+
+
+def bounded_vrmse_channels(predictions, targets, *, channel_scales=None,
+                           var_floor=BOUNDED_VRMSE_VAR_FLOOR, cap=BOUNDED_VRMSE_CAP):
+    """Per-sample, per-channel bounded VRMSE in [0, cap] (The Well / ODEBench R2+ twin).
+
+    For each sample i and channel v:
+      bVRMSE_{i,v} = min(RMSE(p_{i,v}, y_{i,v}) / sigma_{i,v}, cap),
+    where sigma_{i,v} = Std_t(y_{i,v}) when Var_t(y_{i,v}) > var_floor, else the
+    per-channel reference scale sigma_v^{ref}.
+    """
+    p = torch.as_tensor(predictions, dtype=torch.float64)
+    y = torch.as_tensor(targets, dtype=torch.float64, device=p.device)
+    if p.shape != y.shape or p.ndim not in (2, 3):
+        raise ValueError('Expected aligned V,T or N,V,T physical trajectories')
+    if p.ndim == 2:
+        p, y = p[None], y[None]
+    if not torch.isfinite(p).all() or not torch.isfinite(y).all():
+        raise ValueError('bounded_vrmse_channels requires finite prediction and truth')
+    scales = (channel_reference_scales(y, var_floor=var_floor)
+              if channel_scales is None
+              else torch.as_tensor(channel_scales, dtype=torch.float64, device=p.device))
+    if scales.ndim != 1 or len(scales) != y.shape[1]:
+        raise ValueError('channel_scales must be a 1D tensor matching the channel count V')
+    mse = (p - y).square().mean(dim=-1)
+    var = y.var(dim=-1, unbiased=False)
+    denom = torch.where(var > var_floor, var.sqrt(), scales.unsqueeze(0)).clamp_min(1e-12)
+    return (mse.sqrt() / denom).clamp(max=float(cap))
 
 
 def sample_channel_relative_errors(pred, target, eps=PHYSICAL_RELATIVE_L2_EPS):
@@ -133,12 +182,19 @@ def trajectory_relative_errors(predictions, targets):
             /(torch.linalg.vector_norm(y.flatten(1),dim=1)+1e-8))
 
 
-def per_sample_metrics(prediction, target):
+def per_sample_metrics(prediction, target, *, channel_scales=None,
+                       fit_threshold=BOUNDED_VRMSE_FIT_THRESHOLD):
     p,y=torch.as_tensor(prediction),torch.as_tensor(target)
     values=calculate_metrics(p,y)
+    bv=bounded_vrmse_channels(p,y,channel_scales=channel_scales)[0]
+    bv_mean=float(bv.mean())
+    r2_pos=float((1.0-bv.square()).mean())
     return dict(rel_l2=values['Relative L2'],MAE=values['MAE'],MSE=values['MSE'],
                 correlation=values['Correlation'],
-                trajectory_rel_l2=float(trajectory_relative_errors(p[None],y[None])[0]))
+                trajectory_rel_l2=float(trajectory_relative_errors(p[None],y[None])[0]),
+                bounded_vrmse=bv_mean,
+                r2_pos=r2_pos,
+                fit_pass=bool(bv_mean<=float(fit_threshold)))
 
 
 def summarize(predictions, targets, system_id=None):
@@ -159,6 +215,11 @@ def summarize(predictions, targets, system_id=None):
         result['core_9_vars']=calculate_metrics(original_p[:,core],original_y[:,core]) if len(y) else None
     if not len(y):return result
     rel=trajectory_relative_errors(p,y).numpy()
+    scales=channel_reference_scales(y)
+    bv=bounded_vrmse_channels(p,y,channel_scales=scales)
+    sample_bv=bv.mean(dim=1).numpy()
+    sample_r2p=(1.0-bv.square()).mean(dim=1).numpy()
+    fit_ok=sample_bv<=float(BOUNDED_VRMSE_FIT_THRESHOLD)
     a,b=p-p.mean(-1,keepdim=True),y-y.mean(-1,keepdim=True)
     denominator=(a.square().sum(-1)*b.square().sum(-1)).sqrt();valid=denominator>1e-12
     correlation=(a*b).sum(-1)[valid]/denominator[valid]
@@ -168,9 +229,17 @@ def summarize(predictions, targets, system_id=None):
         global_frobenius_rel_l2=float(torch.linalg.vector_norm(p-y)/(torch.linalg.vector_norm(y)+1e-8)),
         valid_channel_correlation=float(correlation.mean()) if correlation.numel() else None,
         undefined_channel_correlations=int((~valid).sum()),
+        mean_bounded_vrmse=float(sample_bv.mean()),
+        median_bounded_vrmse=float(np.median(sample_bv)),
+        mean_r2_pos=float(sample_r2p.mean()),
+        fit_pass_count=int(fit_ok.sum()),
+        fit_pass_rate=float(fit_ok.mean()),
+        fit_pass_threshold=float(BOUNDED_VRMSE_FIT_THRESHOLD),
         metric_definition='sample_channel_rel_l2: mean_i,v ||prediction_iv-target_iv||_t/'
                           'sqrt(||target_iv||_t^2+0.01^2), physical, no cap; '
                           'macro_trajectory_rel_l2: mean_i ||prediction_i-target_i||_F/(||target_i||_F+1e-8); '
+                          'mean_bounded_vrmse: mean_i,v min(RMSE_iv/sigma_iv, 1.0) with zero-var fallback to '
+                          'frozen dataset channel scale (The Well VRMSE / ODEBench R2+ = 1 - bVRMSE^2); '
                           'all_variables.Relative L2 is the same canonical sample/channel metric; eps=0.01, no cap')
     if system_id=='budding':
         from budding_yeast_v2.data.systems.budding.pattern_groups import pattern_group_metadata

@@ -1,6 +1,6 @@
 {
   "record": "mutant_aware_sampling_research_journal",
-  "verified_at": "2026-11-25T11:16:00+08:00",
+  "verified_at": "2026-11-26T01:27:00+08:00",
   "scope": "Cited evidence document snapshots; SHA256 records file identity, not scientific validity. Training/simulation activity is recorded per experiment.",
   "evidence": [
     {
@@ -332,6 +332,66 @@
       "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r26_multiseed_20261125_v2/tasks.json",
       "sha256": "8116b514038c4fbbb2edd775845cd45d724a2f4ea5e4a4e06501db7f10a5ecd6",
       "bytes": 16620
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/bif_r27_multiseed_20261125/report.md",
+      "sha256": "a911b0dd7da78c3e8dcfb9c7e9b7b99f935992a58698c7735ce38271f6d7a367",
+      "bytes": 8718
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu0_20261125/status.json",
+      "sha256": "02acf20e54ec5ff5d2438dc8584dab005721e483316352d7ce998b07c8e62300",
+      "bytes": 232
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu0_20261125/tasks.json",
+      "sha256": "939b411a2498b98fd115b9b9ae50d70b9a711101ec2486d1509d49dbab84aaba",
+      "bytes": 7539
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu4_20261125/status.json",
+      "sha256": "ca2b3deb2cf249cabf444d0d28dc663dc1e3e064f8e06e6dd944966491d3401f",
+      "bytes": 232
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu4_20261125/tasks.json",
+      "sha256": "ec03fb270aa225c61a18f50808f81038ff61f3be6b8fd523baed2a745a6e8f3c",
+      "bytes": 3793
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu7_20261125/status.json",
+      "sha256": "451e347395e0dff55c57b265389232cf016189816f9e54b5779cc25925d6dfca",
+      "bytes": 232
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu7_20261125/tasks.json",
+      "sha256": "40fc5c45e4eef6eb0301f2dfa34795651ac2cf19a5b5de21952e1dff213d2186",
+      "bytes": 3795
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/dual_r28_multiseed_20261125/report.md",
+      "sha256": "e0680c677aaf6181969d45e47b16a38cc35e2d009d7d2d499274ac6d5a3c4cd2",
+      "bytes": 9398
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/dual_r28_multiseed_20261125/tasks.json",
+      "sha256": "f747050ebedaa73c5851aaef1b2451fc22253cbe7d374c0155b08886ea64522d",
+      "bytes": 22283
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/oos_drec_r29_multiseed_20261126/report.md",
+      "sha256": "42824d6bbf73e421861ba3bb19c915c07058dfe5b09c532809bbc349b1507122",
+      "bytes": 14585
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/oos_drec_r29_multiseed_20261126/status.json",
+      "sha256": "30a37d417d03475c8fe44ff1b015ebb723cbd8f1bcc13a92b76b6fdf9b41afe5",
+      "bytes": 234
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/oos_drec_r29_multiseed_20261126/tasks.json",
+      "sha256": "3198e69e3f0a54ad372106cbdbc4a45cef6ed58935ced272a91520317575448e",
+      "bytes": 32220
     }
   ]
 }

@@ -7,7 +7,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from budding_yeast_v2.data.systems.budding.states import VARIABLE_NAMES
 from budding_yeast_v2.data.dataset_archive import atomic_json
-from .metrics import summarize, per_sample_metrics, RELATIVE_L2_METRIC_VERSION
+from .metrics import summarize, per_sample_metrics, channel_reference_scales, RELATIVE_L2_METRIC_VERSION
 
 def _render_and_save_plot(task):
     """独立的多进程画图函数，充分利用多核 CPU"""
@@ -68,6 +68,7 @@ def export_sample_metrics(predictions,targets,names,path,*,source=None,pool_rows
     labels=trajectory_labels(targets)
     if len(names)!=len(targets) or len(predictions)!=len(targets):
         raise ValueError('Sample report arrays are not aligned')
+    scales=channel_reference_scales(targets) if len(targets) else None
     rows=[]
     for i,(p,y,name,label) in enumerate(zip(predictions,targets,names,labels)):
         row=dict(mutant_name=str(name),metric_version=RELATIVE_L2_METRIC_VERSION)
@@ -79,7 +80,7 @@ def export_sample_metrics(predictions,targets,names,path,*,source=None,pool_rows
             for key,values in metadata.items():
                 value=values[i]
                 row[key]=value.item() if hasattr(value,'item') else value
-        row.update(per_sample_metrics(p,y));rows.append(row)
+        row.update(per_sample_metrics(p,y,channel_scales=scales));rows.append(row)
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
     with path.open('w',newline='') as handle:
         writer=csv.DictWriter(handle,fieldnames=list(rows[0]));writer.writeheader();writer.writerows(rows)
@@ -143,7 +144,7 @@ def save_real_evaluation(predictions,targets,names,output,*,plots=False,plot_wor
         for p,y,name,row in zip(predictions,targets,names,rows):
             label=' | '.join(str(row[k]) for k in ('pattern_label','pattern_group') if k in row)
             title=f"{name} | {label} | {description}\n"
-            title+=f"Rel-L2={row['rel_l2']:.5f} (sample/channel, physical) | MAE={row['MAE']:.5f} | MSE={row['MSE']:.5f} | Corr={row['correlation']:.5f} | All {targets.shape[1]} variables\n"
+            title+=f"Rel-L2={row['rel_l2']:.5f} (sample/channel, physical) | MAE={row['MAE']:.5f} | MSE={row['MSE']:.5f} | Corr={row['correlation']:.5f} | bVRMSE={row['bounded_vrmse']:.4f} | R2+={row['r2_pos']:.4f} | All {targets.shape[1]} variables\n"
             title+='\n'.join(textwrap.wrap('Mutations: '+get_real_mutations_str(name,system.system_id),width=160))
             tasks.append((p,y,title,str(images/(str(name).replace('/','_')+'.png')),
                           nrows,cols,system.horizon,system.variable_names))

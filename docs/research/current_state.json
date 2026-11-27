@@ -1,24 +1,26 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-11-25T11:42:00+08:00",
+  "updated_at": "2026-11-26T10:36:00+08:00",
   "last_updated_by": "Antigravity",
   "canonical_journal": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/research/journal.md",
-  "latest_completed": "R26_partial_5of9",
-  "latest_status": "r27_plan_b_3seed_running_across_gpu0_gpu4_gpu7",
-  "latest_result": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r26_multiseed_20261125_v2/tasks.json",
-  "latest_analysis": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/bif_r26_multiseed_20261125_v2/report.md",
-  "tracked_batch": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu0_20261125",
-  "tracked_batch_active": true,
-  "pending_confirmation": false,
-  "new_training_started": true,
+  "latest_completed": "R29",
+  "latest_status": "r29_oos_drec_18runs_completed_analyzed",
+  "latest_result": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/oos_drec_r29_multiseed_20261126/tasks.json",
+  "latest_analysis": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/oos_drec_r29_multiseed_20261126/report.md",
+  "tracked_batch": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/oos_drec_r29_multiseed_20261126",
+  "tracked_batch_active": false,
+  "pending_confirmation": true,
+  "new_training_started": false,
   "next_proposal": {
-    "status": "r27_plan_b_launched_in_tmux_gpu0_gpu4_gpu7",
-    "action": "Monitor R27 Plan B 3-queue batch across GPU 0 (4 concurrent: ours_pool_bif_synth x3 + ours_pool_mode_bif_v2_synth seed_42), exclusive GPU 4 (serial: ours_bif_power_synth seed_42 -> ours_pool_mode_bif_v2_synth seed_123), and exclusive GPU 7 (serial: ours_pool_mode_bif_v2_synth seed_1024 -> ours_grad_bif_synth seed_42), then compute full 3-seed leaderboard vs Power/LCMD/Random",
+    "status": "awaiting_user_direction_after_r29",
+    "action": "Choose between (A) Tempered/Exponent-Balanced DREC + anti-staleness OOS / 5-seed statistical verification on Budding, or (B) Cross-system validation of zero-hardcoding Track A DREC on Fission Yeast",
     "document": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/research/journal.md",
-    "scope": "8 formal Track C runs in 3 dedicated tmux sessions (r27_gpu0 4-way, r27_gpu4 1-way exclusive, r27_gpu7 1-way exclusive; shared --max-jobs 6 --io-concurrency 2, minimum_available_gib=100)",
-    "blocking_questions": [],
-    "probe": "R27_running",
-    "probe_output": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/bif_r27_gpu0_20261125"
+    "scope": "No active training queue; awaiting user approval before any R30 run",
+    "blocking_questions": [
+      "Proceed with Direction A (Tempered DREC + 5-seed Budding confirmation) or Direction B (Cross-system Fission Yeast validation)?"
+    ],
+    "probe": "R29_complete",
+    "probe_output": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/oos_drec_r29_multiseed_20261126/report.md"
   },
   "constraints": {
     "generation_seed": 42,
@@ -58,7 +60,11 @@
     "R19 sparse-pair greedy input-gradient matching",
     "R21 deterministic argmax Voronoi and unstratified Gibbs synthesis",
     "R23/R24 flat Power x dist^p (starves L1/L2 low-order mutants and hurts real mean MAE)",
-    "R25 Track A forced order stratification and raw epi_mag amplification (under-samples CDC20/MAD2/ESP1)"
+    "R25 Track A forced order stratification and raw epi_mag amplification (under-samples CDC20/MAD2/ESP1)",
+    "R27 ours_pool_mode_bif_v2_synth (u_rel-gated mode switching drains 400-550 P5a/P5b arrest trajectories into P1/P2; 0/3 seeds beat Power)",
+    "R28 unconditional flat-tau (tau=1.0 + 3-pt smooth) dose replacement (causes regression-to-the-mean dilution with gain_ratio=0.82-0.87 < 1.0, worsening P5b vs R27 and Track A DREC)",
+    "R29 single-residual Rel-only DREC (ours_oos_rel_drec_pool: drops P5b count by -433 below random pool, exploding P5b MAE to 0.596 and rMAE to 0.1829)",
+    "R29 pure Ridge without explicit epistemic variance (alpha_u=0.0: ours_oos_pure_drec_pool / ours_hyb_pure_drec_pool under-sample CDH1[KO] and re-trigger zero-channel Rel L2 explosions 5.38/8.89)"
   ],
   "integrity": "Old real data have informed development; no claim of a fresh blind test. Verify active processes before any source edits. No automatic authorization for new long runs is conveyed by this file.",
   "accepted_research_objective": {

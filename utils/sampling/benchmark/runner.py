@@ -344,9 +344,27 @@ def _run(root, protocol, config, pool_name, spec, directory, device, real_refere
                                     wandb_run=wandb_run,dataset_path=round_dir/'dataset.json')
                             members.append(auxiliary)
                     predictor.members = members
+                    from ..ours.drec import OOS_DREC_POOL_METHODS
+                    oos_res = None
+                    if spec.name in OOS_DREC_POOL_METHODS and round_index > 0:
+                        oos_ids_l, oos_rel_l, oos_mae_l = [], [], []
+                        for prev_r in range(round_index):
+                            prev_p = directory / '_state' / f'round_{prev_r:02d}' / 'oos_residuals.npz'
+                            if prev_p.exists():
+                                with np.load(prev_p) as z_oos:
+                                    oos_ids_l.append(z_oos['ids'])
+                                    oos_rel_l.append(z_oos['rel_norm'])
+                                    oos_mae_l.append(z_oos['mae_norm'])
+                        if oos_ids_l:
+                            oos_res = dict(
+                                ids=np.concatenate(oos_ids_l),
+                                rel_norm=np.concatenate(oos_rel_l),
+                                mae_norm=np.concatenate(oos_mae_l),
+                            )
                     context = SamplingContext(input_view(inputs, remaining, metadata), training, predictor,
                         child_seed(config.seed, 'selection', round_index), device, config.sketch_dim,
-                        oracle.scoring_reader if spec.track == 'B' else None, config.prediction_batch_size)
+                        oracle.scoring_reader if spec.track == 'B' else None, config.prediction_batch_size,
+                        oos_residuals=oos_res)
                     scoring_queued_at=time.monotonic()
                     from ..ours.mechanistic import METHOD_NAMES as mechanism_methods
                     scoring_resource = 'cpu_scoring' if spec.name in mechanism_methods else 'scoring'
@@ -368,7 +386,38 @@ def _run(root, protocol, config, pool_name, spec, directory, device, real_refere
                         joblib.dump(artifacts['classifier'], after / 'pattern_classifier.joblib')
                         np.savez_compressed(after / 'selected_predictions.npz', **artifacts['predictions'])
                 # Truth is revealed strictly after the complete selection decision.
-                oracle.reveal(new_ids)
+                revealed_new = oracle.reveal(new_ids)
+                from ..ours.drec import OOS_DREC_POOL_METHODS, DualResidualCalibrator
+                if spec.name in OOS_DREC_POOL_METHODS:
+                    oos_path = directory / '_state' / f'round_{round_index:02d}' / 'oos_residuals.npz'
+                    if not oos_path.exists():
+                        if len(predictor.members) < config.ensemble_members and spec.ensemble:
+                            from budding_yeast_v2.utils.evaluation.checkpoints import load_sampling_checkpoint
+                            for m_idx in range(len(predictor.members), config.ensemble_members):
+                                m_dir = directory / '_state' / f'round_{round_index:02d}' / f'ensemble_member_{m_idx}'
+                                ckpts = sorted(m_dir.rglob('*.ckpt'))
+                                if ckpts:
+                                    aux_m, _, _ = load_sampling_checkpoint(ckpts[-1], device)
+                                    members.append(aux_m)
+                            predictor.members = members
+                        new_view = input_view(inputs, new_ids, metadata)
+                        err_rel_oos, err_mae_oos = DualResidualCalibrator.compute_residuals(
+                            predictor, new_view.params, new_view.initial, revealed_new['data'],
+                            rel_eps=config.relative_l2_eps,
+                        )
+                        rel_norm = err_rel_oos / max(float(np.median(err_rel_oos)), 1e-8)
+                        mae_norm = err_mae_oos / max(float(np.median(err_mae_oos)), 1e-8)
+                        oos_path.parent.mkdir(parents=True, exist_ok=True)
+                        tmp_oos = oos_path.with_suffix('.tmp.npz')
+                        np.savez_compressed(
+                            tmp_oos,
+                            ids=np.asarray(new_ids, dtype=np.int64),
+                            rel_norm=rel_norm.astype(np.float64),
+                            mae_norm=mae_norm.astype(np.float64),
+                            rel_raw=err_rel_oos.astype(np.float64),
+                            mae_raw=err_mae_oos.astype(np.float64),
+                        )
+                        tmp_oos.replace(oos_path)
                 selected.extend(new_ids)
                 if wandb_run is not None:
                     wandb_run.log({'acquisition/round': round_index, 'acquisition/added': len(new_ids),

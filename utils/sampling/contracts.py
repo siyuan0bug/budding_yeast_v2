@@ -41,6 +41,7 @@ class SamplingContext:
     prediction_batch_size: int = 128
     system_id: str = 'budding'
     time_grid: np.ndarray | None = None
+    oos_residuals: dict | None = None
 
 
 @dataclass
