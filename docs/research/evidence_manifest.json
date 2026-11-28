@@ -1,6 +1,6 @@
 {
   "record": "mutant_aware_sampling_research_journal",
-  "verified_at": "2026-11-26T01:27:00+08:00",
+  "verified_at": "2026-11-27T19:25:00+08:00",
   "scope": "Cited evidence document snapshots; SHA256 records file identity, not scientific validity. Training/simulation activity is recorded per experiment.",
   "evidence": [
     {
@@ -392,6 +392,26 @@
       "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/oos_drec_r29_multiseed_20261126/tasks.json",
       "sha256": "3198e69e3f0a54ad372106cbdbc4a45cef6ed58935ced272a91520317575448e",
       "bytes": 32220
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/probes/loss_ablation_multiseed_20261127/summary_table.json",
+      "sha256": "31dc2589cfd3dc0f2c3fd8828a9cb09a8d21bb8209bb1506fa0f6fe0454fe9c2",
+      "bytes": 18457
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/probes/loss_ablation_multiseed_20261127/run_multiseed_probe.py",
+      "sha256": "6e8194f9f3a4246aee1415ce406e1acdb04fe4d98bd19a242463d39a0240f52e",
+      "bytes": 20953
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/probes/loss_ablation_power_s123_20261127/run_probe.py",
+      "sha256": "cc81b84e15d508fc904f5afbe3a71089767cc8cef2cef7df663595baeba9e428",
+      "bytes": 20730
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/probes/route_a_pool_ceiling_s123_20261127/run_route_a.py",
+      "sha256": "7a5a4197e148354d98c7bf9479a8f858484fca729b3d57c000ac7bee1fb85139",
+      "bytes": 25300
     }
   ]
 }

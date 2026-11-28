@@ -26,8 +26,8 @@ def run_dynamic(protocol,pool,method,output,*,device='cpu',dynamic_config=None,l
     root=Path(protocol).resolve();root=root if root.is_dir() else root.parent
     definition=json.loads((root/'protocol.json').read_text());cfg=BenchmarkConfig(**definition['config']).validate()
     if method not in DYNAMIC_METHODS:raise ValueError('Unknown dynamic method')
-    if cfg.model!='fno' or cfg.loss!='rel_l2' or cfg.validation_metric!='normalized_loss':
-        raise ValueError('Current dynamic gradient adapter requires FNO / smooth uncapped Relative L2 / normalized validation best')
+    if cfg.model!='fno' or cfg.loss not in ('rel_l2','rel_l2_safe') or cfg.validation_metric!='normalized_loss':
+        raise ValueError('Current dynamic gradient adapter requires FNO / smooth uncapped Relative L2 (rel_l2 or rel_l2_safe) / normalized validation best')
     if cfg.budgets[-1]<=cfg.budgets[0]:raise ValueError('Dynamic experiment requires a larger final budget')
     settings=dict(workflow='labelled_pool_continuous_regression_v1',protocol=definition['fingerprint'],pool=pool,method=method,
         seed=cfg.seed,training=asdict(cfg),dynamic=asdict(dynamic),normalization='initial_train_frozen',

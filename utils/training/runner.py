@@ -92,7 +92,7 @@ class EpochSummaryCallback(Callback):
             if 'val_mse_norm' in trainer.callback_metrics:row['val_mse_norm']=float(trainer.callback_metrics['val_mse_norm'])
             if 'val_loss_synth' in trainer.callback_metrics:
                 row['val_loss_synth']=float(trainer.callback_metrics['val_loss_synth'])
-            for key in ('test_loss_synth','test_loss_real','test_real_denorm_rel_l2','test_synth_mse_norm','test_real_mse_norm'):
+            for key in ('test_loss_synth','test_loss_real','test_real_bvrmse','test_real_safe_rel_l2','test_real_denorm_rel_l2','test_synth_mse_norm','test_real_mse_norm'):
                 if self.test_monitor is not None and key in self.test_monitor.latest:
                     row[key]=self.test_monitor.latest[key]
             self.history.append(row)

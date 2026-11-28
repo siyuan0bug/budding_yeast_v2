@@ -99,9 +99,10 @@ class GenerationPolicy:
             prediction=torch.cat([v for _,v in predictor.batches(inputs)]).double()
             # Same smooth, uncapped sample/channel loss as the main task,
             # reduced per input. Only revealed synthetic trajectories are used.
+            eps=float(getattr(predictor.members[0].criterion,'eps',.01)) if getattr(predictor,'members',None) else .01
             difficulty=(torch.linalg.vector_norm(prediction-observed,dim=-1)
                         /torch.hypot(torch.linalg.vector_norm(observed,dim=-1),
-                                     observed.new_tensor(.01))).mean(1).numpy()
+                                     observed.new_tensor(eps))).mean(1).numpy()
             self.controller.observe(x,difficulty,is_reference=is_reference)
         if self.name in ADAPTIVE_METHODS:self.controller.observe(inputs,truth)
         if self.name in DREC_GEN_METHODS:self.controller.observe(inputs,truth,predictor)

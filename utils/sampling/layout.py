@@ -15,7 +15,8 @@ def profile(config):
     c=asdict(config) if is_dataclass(config) else config
     def n(x):return f'{float(x):g}'
     epochs=c['epochs'];epochs='-'.join(map(str,epochs))
-    value=f"w{c['width']}_n{c['n_blocks']}_m{c['modes']}_b{c['batch_size']}_lr{n(c['lr'])}_{c['loss']}_eps{n(c.get('relative_l2_eps',.01))}_e{epochs}"
+    loss_tag=c['loss'] if c['loss']=='rel_l2_safe' else f"{c['loss']}_eps{n(c.get('relative_l2_eps',.01))}"
+    value=f"w{c['width']}_n{c['n_blocks']}_m{c['modes']}_b{c['batch_size']}_lr{n(c['lr'])}_{loss_tag}_e{epochs}"
     if not re.fullmatch(r'[A-Za-z0-9_.+-]+',value):raise ValueError('Unsafe experiment profile')
     return value
 

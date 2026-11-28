@@ -117,6 +117,49 @@ class RelativeL2Loss(nn.Module):
         return values.mean(1)
 
 
+class SafeRelativeL2Loss(nn.Module):
+    """Zero-hyperparameter dataset-variance stabilized Relative L2 Loss in normalized space:
+        L = (1 / (B * V)) * sum_{b, v} [ ||Y_pred_{b,v} - Y_{b,v}||_2 / sqrt(||Y_{b,v}||_2^2 + T) ]
+          = (1 / (B * V)) * sum_{b, v} [ RMSE_t(Y_pred_{b,v}, Y_{b,v}) / sqrt(mean_t(Y_{b,v}^2) + 1.0) ]
+    - Zero free hyperparameters and zero ad-hoc eps (uses unit training-channel variance floor).
+    - Eliminates constant zero-mean channel gradient hijacking (CDC14T/NET1T) while keeping first-power L2 sharpness.
+    - Exposes effective_eps = sqrt(seq_len) so gradient-aligned active selectors match the exact loss derivative.
+    """
+    def __init__(self, mean_y=None, std_y=None, seq_len=500):
+        super().__init__()
+        if int(seq_len) < 1:
+            raise ValueError('SafeRelativeL2Loss requires positive seq_len')
+        self.seq_len = int(seq_len)
+        self.max_clamp = None
+        self.denominator_rule = 'sqrt_target_time_l2_squared_plus_T'
+
+    @property
+    def eps(self):
+        return math.sqrt(float(self.seq_len))
+
+    @staticmethod
+    def effective_eps(seq_len):
+        return math.sqrt(float(seq_len))
+
+    def channel_errors(self, pred_norm, target_norm):
+        """Uncapped B,V ratios in float32 with exact zero-error subgradient safety."""
+        p = pred_norm.float()
+        y = target_norm.float()
+        t_steps = float(y.shape[-1])
+        numerator = torch.linalg.vector_norm(p - y, dim=-1)
+        denominator = (y.square().sum(-1) + t_steps).sqrt()
+        return numerator / denominator
+
+    def forward(self, pred_norm, target_norm, batch_weights=None, lambda_penalty=None, lambda_smooth=None):
+        rel_l2 = self.channel_errors(pred_norm, target_norm)
+        if _unit_weights(batch_weights, len(pred_norm)):
+            return rel_l2.mean()
+        return weighted_sample_mean(rel_l2.mean(dim=1), batch_weights)
+
+    def per_sample(self, pred_norm, target_norm):
+        return self.channel_errors(pred_norm, target_norm).mean(dim=1)
+
+
 class HybridMSERelLoss(nn.Module):
     """
     Hybrid Loss balancing waveform correlation and cyclin channel fairness:
@@ -1320,6 +1363,7 @@ LOSS_REGISTRY = {
     'physics_informed': PhysicsInformedLoss,
     'mse_only': MSEOnlyLoss,
     'rel_l2': RelativeL2Loss,
+    'rel_l2_safe': SafeRelativeL2Loss,
     'hybrid_mse_rel': HybridMSERelLoss,
     'gradnorm_hybrid': GradNormHybridLoss,
     'hybrid_bifurcate': HybridBifurcateLoss,

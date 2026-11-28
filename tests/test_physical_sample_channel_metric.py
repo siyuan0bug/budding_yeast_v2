@@ -29,7 +29,7 @@ def test_same_formula_as_uncapped_training_and_equal_sample_channel_reduction():
 def test_report_metric_is_physical_no_log_centering_or_cap():
     y=torch.zeros(1,16,4,dtype=torch.float32);p=torch.ones_like(y)
     out=organized_metrics(summarize(p,y,'fission'))
-    assert out['metric_space']=='physical' and out['primary_metric']=='sample_channel_rel_l2'
+    assert out['metric_space']=='physical' and out['primary_metric']=='mean_bounded_vrmse'
     assert out['sample_channel_rel_l2']==pytest.approx(200.)
     assert list(out).index('sample_channel_rel_l2') < list(out).index('all_16_vars')
     assert per_sample_metrics(p[0],y[0])['rel_l2']==pytest.approx(200.)
@@ -50,7 +50,7 @@ def test_static_evaluation_uses_exact_source_truth_and_parameters(tmp_path):
     np.testing.assert_array_equal(targets[0].numpy(),raw[[2,0]])
     assert [r['Mutant'] for r in rows]==['c','a']
     assert summary['all_variables']['MSE']==pytest.approx(1e-12)
-    assert rows[0]['Relative_L2_Version']=='physical_sample_channel_rel_l2_smooth_eps001_v3'
+    assert rows[0]['Relative_L2_Version']=='physical_bvrmse_safe_rel_l2_v4'
 
 
 def test_plot_and_csv_prioritize_uncapped_new_physical_metric(tmp_path, monkeypatch):
@@ -66,7 +66,7 @@ def test_plot_and_csv_prioritize_uncapped_new_physical_metric(tmp_path, monkeypa
         row=next(csv.DictReader(handle))
     assert float(row['rel_l2'])==pytest.approx(200.)
     assert 'sample_channel_rel_l2' not in row
-    assert row['metric_version']=='physical_sample_channel_rel_l2_smooth_eps001_v3'
+    assert row['metric_version']=='physical_bvrmse_safe_rel_l2_v4'
     result=json.loads((tmp_path/'global_metrics_denorm.json').read_text())['real_mutants']
     assert result['sample_channel_rel_l2']==pytest.approx(200.)
 
@@ -85,6 +85,6 @@ def test_aggregate_rejects_different_relative_definitions():
     from budding_yeast_v2.scripts.analysis.analyze_experiments import aggregate_group_metrics
     block={'all_39_vars':{'MAE':1.,'Relative L2':.2,'MSE':1.,'Correlation':.5}}
     old={'real_mutants':dict(block)}
-    new={'real_mutants':dict(block,metric_version='physical_sample_channel_rel_l2_smooth_eps001_v3')}
+    new={'real_mutants':dict(block,metric_version='physical_bvrmse_safe_rel_l2_v4')}
     with pytest.raises(ValueError,match='different Relative L2'):
         aggregate_group_metrics({'seeds':[{'seed':42,'metrics':old},{'seed':2026,'metrics':new}]})

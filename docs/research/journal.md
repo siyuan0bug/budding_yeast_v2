@@ -1,13 +1,13 @@
 # Mutant-aware sampling研究记录：假设、证据与决策
 
-最后整理：2026-11-26。范围：当前可核验报告支持的Budding/FNO采样研究，包含早期ours、2026-11-22至26日的机制探究、统计量控制与R21–R28主动采样/查询合成推进。不是成功方法宣传稿，也不是全部历史运行的逐条日志。
+最后整理：2026-11-27。范围：当前可核验报告支持的Budding/FNO采样研究，包含早期ours、2026-11-22至27日的机制探究、统计量控制、R21–R29主动采样/查询合成推进以及R30评测体系锁定与零超参Loss终评。不是成功方法宣传稿，也不是全部历史运行的逐条日志。
 
 本记录中的“思考过程”指可审查的研究理由：为什么提出假设、怎样隔离因素、观察到什么、因此保留或停止什么。早期精确执行时间或缺失协议不凭对话补造；日期优先采用原报告日期。详细指标和样本预测不复制到本文，通过证据链接回查。
 
 ## 接手先读：当前快照
 
-- 最新已完成：**R28 双线三 Seed 终验（`dual_r28_multiseed_20261125`）全部 12/12 项完成（0 失败）**，`ours_drec_pool` 成为全项目首个 3-seed `real Mean MAE` 胜 `Power`（`0.16137` vs `0.16182`）并横扫 `Real Corr (0.9023)` / `Synth MAE (0.2501, -5.1%)` / `Synth MSE (50.68, -18%, 3/3 胜)` 与全五轮学习曲线。**当前后台运行中：R29 Prospective OOS-DREC 完整矩阵（`oos_drec_r29_multiseed_20261126`，6 方法 × 3 seeds = 18 runs，在空闲 GPU 1–3 运行，严禁修改任何 Python 源码）**。
-- 最新用户决定（2026-11-25）：固定 mutation 数据底座与 126 株 real 评测目标，按三 seed（`42/123/1024`）正式验证；保留 `ours_grad_bif_synth` 思路但不作主攻；在未获完整三 seed 稳定胜出前不提前宣称方法定型。不要照历史建议重启已结束分支。
+- 最新已完成：**R30 评测指标锁定、100k 池上界审计与三随机种子零超参 Loss 终评（2026-11-27）**——已完成 8 组单种子 Loss 消融 + Route A 池上界/Oracle 审计 + 18 组三随机种子（`42/123/1024`）零超参 Loss 对照（Epoch-1 与归一化逐 bit 误差 `0.0e+00`）。用户已正式拍板：① 锁定三组物理评测指标（`mean_bounded_vrmse` 主指标 + `MAE / RMSE / safe_sample_channel_rel_l2` + `six_group_accuracy / division_count_mae`，不含 `WAPE` 与旧 `macro_trajectory_rel_l2` 主栏）；② 正式采用零超参 **`rel_l2_safe`**（$\varepsilon=\sqrt{T}$）作为新训练损失，并在目录 `..._rel_l2_safe_e100-100-100-100-200` 与 R01–R29 历史 `rel_l2_eps0.01` 结果严格隔离；③ 全部代码接入与单测已完成，**当前无在跑训练任务，待用户确认 `rel_l2_safe` 下的经典 baseline 重跑范围**。
+- 最新用户决定（2026-11-27）：冻结现有 100k mutation 池规则不变（不重造池、不做针对 real 分布的配额泄漏）；锁定新评测三组核心指标与零超参 `rel_l2_safe` 损失；按经典 baseline 在 `rel_l2_safe` 下重建公平对照后，推进零泄漏主动采样/在线生成算法，目标较最强 baseline 提升 `≥10%` 且 `real_mutants` 达标数 `≥110/126`（`bVRMSE <= 0.50`）。
 - 机器可读状态：[current_state.json](current_state.json)；跨平台入口：[RESEARCH_HANDOFF.md](README.md)。原报告及checkpoint身份优先于聊天摘要。
 - 早期“下一方向已同意”是历史决策，后续R13—R26已执行；不能当作最新运行状态。
 
@@ -57,7 +57,8 @@
 | R26 | 池锚定混合模式切换+分岔合成与纯连续分岔合成能否在三seed同时击败固定池Power？ | 首批5/9完成（4项因旧目录残余快速退出）：`ours_bif_power_synth`两seed均值real MAE `0.16049`/synth MAE `0.25171`双线领先Power(`0.16757`/`0.26134`)；`ours_grad_bif_synth`略弱保留参考；`pool_mode` v1查明误拆复合体与振幅劫持两处缺陷 | 补齐`ours_bif_power_synth` `seed_42`，并推进R27纯池连续分岔与修复版跨模式分岔 |
 | R27 | 纯池锚定连续分岔（0池外生成器）与复合体安全+尺度归一化门控跨模式分岔能否三seed稳定胜Power？ | 8/8完成（全4方法齐三seed）：126株总real MAE未胜Power(0.1618)，但`bif_power`拿下Non-P5b(113株) `0.1265`/Corr `0.8988`/`test_real 0.1997`/逐株201/378胜；`pool_bif`拿下synth MAE `0.2599`/MSE `55.81`/real Rel `1.114`全场第一；查明P5b失分源于9点离散化(`uniq=9`)与`tau=2.0`上端点堆积；`mode_v2`因`u_rel`抽走P5a/P5b淘汰 | 淘汰`u_rel`模式切换；推进R28路线1+路线2双线三seed验证 |
 | R28 | 路线1（全`[0,1]`分层抖动+3点核平滑+`tau=1.0`分岔）与路线2（闭式双残差校准DREC固定池与联合旗舰）能否三seed全面击败Power？ | 12/12完成：`ours_drec_pool`(Track A)成为项目首个3-seed real MAE胜Power(`0.16137` vs `0.16182`)并横扫Real Corr(`0.9023`)/Synth MAE(`0.2501`, -5.1%)/MSE(`50.68`, -18%, 3/3胜)与全五轮学习曲线；查明10k仅1/3胜源于`alpha_u=0.5`削弱`cdc20_ko/cdh1_ko`；平滑分岔因均值回归稀释(`gain_ratio=0.82–0.87`)反弱于R27 | 淘汰无条件`tau=1.0`替换；主攻`OOS-DREC`（累计样本外前瞻残差校准） |
-| R29 | Prospective OOS-DREC（累计样本外前瞻双残差校准 + 无硬编码`alpha_u`纯残差代理 + 消融 + 单调门控分岔）能否在三seed（≥2/3或3/3胜）全面击败Power？ | 只读5k探针证实：改动①(`U^1.0`)为负向淘汰；改动②(`OOS-Cum`)及纯岭回归代理(`alpha_u=0`)同时拉升MAE(+36%)/MSE(+90%)/L1(+40%)/L2(+21%)/cdc20(+32%)/P5b(+44%)；6方法×3seed=18项已在GPU 1–3启动中 | 等待全部18项完成并汇总完整三seed对照与消融表 |
+| R29 | Prospective OOS-DREC（累计样本外前瞻双残差校准 + 无硬编码`alpha_u`纯残差代理 + 消融 + 单调门控分岔）能否在三seed（≥2/3或3/3胜）全面击败Power？ | 18/18完成：`ours_drec_pool`(R28)仍综合#1；`oos_drec_pool`方差砍`2.3×`且2/3胜Power但伤Non-P5b；实锤双残差与显式`U_power^0.5`缺一不可；单调分岔创最低`Synth MSE 45.83`但对real有分布偏移 | 淘汰单残差Rel-only与`alpha_u=0`纯代理；进入R30重审评测指标、数据上界与训练Loss |
+| R30 | 评测指标体系怎么定案？100k池是否存在架构/数据瓶颈？零超参训练Loss能否根治常数通道83.9%梯度劫持？ | 8组单种子+Route A池上界+18组三seed完成：Oracle达`114–115/126`(`bVRMSE 0.243`)证明架构无瓶颈；二阶Loss与`vrmse_t01`证伪；零超参`rel_l2_safe`在`RMSE/SafeRelL2/Core-9/6-Group(70.6%)/DivMAE(0.291)`全面领先且梯度劫持降至`9.6%` | 正式锁定三组评测指标（主`mean_bounded_vrmse`+`MAE/RMSE/SafeRelL2`+`6-Group/DivMAE`）与`rel_l2_safe`训练Loss，代码/单测落地，待拍板经典baseline重跑范围 |
 
 证据类型分开使用：①已完成的多seed终评；②单seed控制；③固定checkpoint短程探针；④只读误差分解；⑤待验证设想。它们不能放进一个同预算主榜单。本文中“阴性/未通过”仅针对该实现与协议，不是证明所有同类方法无效。
 
@@ -576,3 +577,34 @@ R04/R05不读取real或正式holdout标签；R09/R10/R11仅用既定合成反馈
   - 路线 A（Budding 冲刺 3/3 完胜与统计显著性）：测试**总指数守恒/温控 DREC（如 `0.5/0.5/0.25` 或 `0.5/0.35/0.15`，停止挤压 `P3/P4/P5a`）**、**仅用近轮/含背景锚定 OOS（去陈旧漂移）**或 **R0 温启动**，并把主力方法与 `Power` 扩至 **5 seeds** 检验统计显著性；
   - 路线 B（跨系统泛化验证）：将零硬编码、零额外 ODE 的 Track A `ours_drec_pool` 直接迁移至 **Fission Yeast** 验证多系统通用性。
 - **证据**：[R29 完整三 Seed 分析报告](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/oos_drec_r29_multiseed_20261126/report.md)、[批次状态](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/oos_drec_r29_multiseed_20261126/status.json)、[批次任务清单](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/oos_drec_r29_multiseed_20261126/tasks.json)。
+
+---
+
+### R30：评测指标体系锁定、100k 池上界审计与三随机种子零超参 Loss 终评（2026-11-27，Antigravity 写回）
+
+- **背景与核心问题**：
+  1. R01–R29 期间旧主指标 `sample_channel_rel_l2 (eps=0.01)` 反复因敲除归零通道极小底噪发生 20–50× 爆炸，`MSE` 反复被 1–2 株离群峰值劫持，且缺少直接对应“39 条曲线整体视觉拟合是否达标”的统一评测基准；
+  2. `RelativeL2Loss (eps=0.01)` 在 Z-score 空间里对恒等于均值的守恒常量通道（`CDC14T + NET1T`）存在 `~2200×` 分母放大，实测在全部 3 个种子上劫持了 **`83.9 ± 1.6%`** 的参数梯度能量；
+  3. 需要厘清 10k 预算下 FNO 停在 `~97–101/126` 究竟是**架构/Loss 瓶颈**还是**数据采样覆盖瓶颈**。
+- **阶段一：评测指标体系锁定（已写死，后续不再变更）**
+  - 对齐 *The Well*（NeurIPS 2024 VRMSE）与 *ODEBench*（ICLR 2024 $R^2_+$ / Accuracy），结合芽殖酵母生物学规则树，锁定三组物理空间核心指标（并同步接入 `metrics.py`、`reporting.py`、`benchmark/reports.py`、`curves.py`）：
+    1. **主指标（波形相对精度）**：`mean_bounded_vrmse`（`primary_metric`），附 `median_bounded_vrmse`、`p75/p90_bounded_vrmse`、`mean_r2_pos`、`fit_pass_count/rate (<=0.50)`；
+    2. **物理绝对与安全相对误差**：`MAE`、`RMSE = sqrt(MSE)`、`safe_sample_channel_rel_l2`（0 超参物理空间安全相对 $L_2$：$\text{RMSE}_t(\hat{y}_{i,v}, y_{i,v}) / \sqrt{\text{mean}_t(y_{i,v}^2) + (s_v^{\text{ref}})^2}$，取代有缺陷的 `macro_trajectory_rel_l2` 与旧 `eps=0.01` 主栏；明确不使用 `WAPE`）；
+    3. **领域生物学动力学**：`six_group_accuracy`（6 类细胞周期表型分类准确率）、`division_count_mae`（500 min 分裂次数 MAE）。
+- **阶段二：100k 池上界与分布审计（Route A，5 组实验 + `GAL×mdt` 审计）**
+  - 在 `seed_123` 严格同 FNO 架构与 10k 预算下，`oracle_knn` 诊断上界达到 **`Real bVRMSE = 0.2432 (-30.8%)`、`Fit<=0.50 = 114–115 / 126`、`MAE = 0.0987 (-40.5%)`、`6-Group = 82.5%`**，证明 FNO (`w192/n4/m24`) 架构容量远未到顶，核心瓶颈在 10k 采样算法与高难分岔局部覆盖；
+  - 核查 `offline_pool.py` 1,159 组合规则及非 `GAL` 突变体 `mdt` 分布（`77.5% Glc / 16.5% Gal / 5.9% Raff` vs 真实 `91.6% / 6.0% / 2.4%`），用户明确决定**保持现有 100k 池冻结不变**，并拒绝针对 `real_mutants` 分布调参的配额泄漏路线（`strat_prior`）。
+- **阶段三：8 组单种子 Loss 消融 + 18 组三随机种子（`42 / 123 / 1024`）零超参 Loss 终评**
+  - **单种子 `power/s123` 8 组消融**证实**二阶损失全线崩溃**（`mse_only 79/126`、`smooth_l1_b1 79/126`、`vrmse_sq_safe 84/126`，过拟合比达 `3.6–4.6×`），而一阶 $L_2$ 族全部处于 `96–102/126`。
+  - **三随机种子完整对照（`power` 5 Loss × 3 seeds + `random/s123` 3 组跨分布验证，Epoch-1 `lr=0` 验真与归一化统计量逐 bit 误差均为 `0.0e+00`）**：
+    - `rel_l2_baseline (eps=0.01)`：`bVRMSE 0.3412±0.0090`、`Med_bV 0.2975`、`Fit<=0.50 99.3±1.7`、`MAE 0.1618`、`RMSE 1.7171`、`SafeRelL2 0.1012±0.0033`、`6-Group 65.1%`、`DivMAE 0.344`、`2const_wgrad 83.9%`；
+    - **`rel_l2_safe`（0 超参 $\varepsilon=\sqrt{T}$，正式采用！）**：`bVRMSE 0.3509±0.0068`、`Med_bV 0.2997`、`Fit<=0.50 98.3±1.2`、**`MAE 0.1449 (-10.4%)`**、**`RMSE 1.6286 (#1)`**、**`SafeRelL2 0.0981±0.0027 (-3.1%)`**、**`Core-9 MAE 0.4050 (#1)`**、**`6-Group 70.6±4.2% (#1, +5.5%)`**、**`DivMAE 0.291 (#1, -15.4%)`**、`2const_wgrad 9.6%`；
+    - `rmse_norm`（0 超参纯通道一阶 RMSE）：`bVRMSE 0.3580`、`MAE 0.1421 (#1)`、`RMSE 1.6937`、`SafeRelL2 0.0978 (#1)`、`6-Group 67.7%`、`DivMAE 0.362`、`2const_wgrad 5.4%`；
+    - `vrmse_norm_t10`（0 超参 $\tau=1$）：`bVRMSE 0.3583`、`RMSE 2.2198`（被支配，淘汰）；
+    - `vrmse_norm_t01`（$\tau=0.1$）：虽 `Fit<=0.50 101.0` / `R2+ 0.7945`，但把 `Var_t=0` 稳态通道放大 10× 挤压 `MASS`（`+0.0189`），导致三随机种子 **`6-Group` 暴跌至 `52.1% (-13.0%)`、`DivMAE` 飙升至 `0.532 (+55%)`**（证伪淘汰）。
+- **代码落地与验证**：
+  - 正式注册 `SafeRelativeL2Loss`（`loss_type='rel_l2_safe'`，暴露 `eps = sqrt(seq_len)` 对齐 `low_rank/peaks/ogas` 梯度），修复 `YeastLitModule.validation_step` 选模与 `EpochTestMonitor` 监控白名单、`layout.profile` 目录隔离（`..._rel_l2_safe_...`）；
+  - 接入三组锁定指标：`global_metrics_denorm.json` 顶部置顶 `core_metrics` 块、`per_mutant_metrics.csv` 核心列置前并附预测表型/分裂数、`performance.csv` 与 2×3 `performance.png` 全面对齐锁定指标、`train.log` 显式区分归一化 4 项与反归一化 `test_real_denorm_bVRMSE / test_real_denorm_safe_rel`、`loss.png` 左轴通用标题 `Normalized Loss (Log Scale)` + 右轴 `Denorm Physical Bounded VRMSE`；
+  - 新增并跑通 `test_bounded_vrmse_metrics.py`、`test_physical_sample_channel_metric.py`、`test_sampling_readable_layout.py`、`test_normalized_validation_selection.py`、`test_uncapped_relative_training.py`、`test_epoch_test_monitoring.py`、`test_runtime_logging.py` 与 `save_progress_reports` 端到端校验。
+- **下一步（待用户拍板重跑范围）**：在 `rel_l2_safe` 隔离协议下重跑经典 baseline（待确认 `mutation` 与 `lhs` 的方法档位），随后开展零泄漏主动采样 / 在线主动生成算法突破。
+- **证据**：[三随机种子汇总表](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/probes/loss_ablation_multiseed_20261127/summary_table.json)、[多随机种子脚本](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/probes/loss_ablation_multiseed_20261127/run_multiseed_probe.py)、[单种子 8-Loss 脚本](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/probes/loss_ablation_power_s123_20261127/run_probe.py)、[Route A 池上界脚本](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/probes/route_a_pool_ceiling_s123_20261127/run_route_a.py)。

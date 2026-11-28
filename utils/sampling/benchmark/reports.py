@@ -12,12 +12,20 @@ def save_progress_reports(directory,records,histories,contexts,round_dir):
     with (directory/'performance.csv').open('w',newline='') as handle:
         writer=csv.writer(handle)
         writer.writerow(('round','training_rows','domain','metric_version',
-                         'Relative L2','macro_trajectory_rel_l2','MAE','MSE','Correlation'))
+                         'mean_bounded_vrmse','median_bounded_vrmse','p90_bounded_vrmse',
+                         'mean_r2_pos','fit_pass_count','fit_pass_rate',
+                         'MAE','RMSE','safe_sample_channel_rel_l2',
+                         'six_group_accuracy','division_count_mae',
+                         'Relative L2','MSE','Correlation'))
         for row in records:
             for domain,values in row['metrics'].items():
                 m=values['all_variables']
                 writer.writerow((row['round'],row['training_rows'],domain,values.get('metric_version','historical_unspecified'),
-                                 m['Relative L2'],values['macro_trajectory_rel_l2'],m['MAE'],m['MSE'],m['Correlation']))
+                                 values.get('mean_bounded_vrmse',''),values.get('median_bounded_vrmse',''),values.get('p90_bounded_vrmse',''),
+                                 values.get('mean_r2_pos',''),values.get('fit_pass_count',''),values.get('fit_pass_rate',''),
+                                 m['MAE'],values.get('rmse',''),values.get('safe_sample_channel_rel_l2',''),
+                                 values.get('six_group_accuracy',''),values.get('division_count_mae',''),
+                                 m['Relative L2'],m['MSE'],m['Correlation']))
     # Atomic link update, no copies of final figures, CSVs or trajectories.
     temporary=directory/'._eval_next'
     temporary.unlink(missing_ok=True)

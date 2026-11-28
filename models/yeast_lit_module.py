@@ -309,6 +309,8 @@ class YeastLitModule(pl.LightningModule):
             if model_name != 'sc_fno':
                 raise ValueError('sc_sensitivity is the SC-FNO training loss; use model=sc_fno')
             self.criterion = loss_class(sensitivity_weight=sensitivity_weight)
+        elif loss_type == 'rel_l2_safe':
+            self.criterion = loss_class(seq_len=seq_len)
         elif loss_type in ('mse_only', 'mse_smooth', 'h1', 'rel_l2', 'hybrid_mse_rel', 'gradnorm_hybrid',
                          'phase_derivative', 'soft_dtw', 'hybrid_phase_deriv', 'hybrid_soft_dtw',
                          'triple_dynamic', 'hybrid_phase_dtw'):
@@ -448,6 +450,12 @@ class YeastLitModule(pl.LightningModule):
                 eps=float(self.criterion.eps), max_clamp=self.criterion.max_clamp,
                 denominator_rule=self.criterion.denominator_rule,
                 reduction='mean_sample_channel_after_time_l2')
+        elif self.hparams.loss_type == 'rel_l2_safe':
+            checkpoint['training_objective_definition'] = dict(
+                name='safe_relative_l2_sample_channel', space='normalized', normalization_type=self.norm_type,
+                seq_len=int(self.criterion.seq_len), eps=float(self.criterion.eps), max_clamp=None,
+                denominator_rule=self.criterion.denominator_rule,
+                reduction='mean_sample_channel_after_time_l2')
         if self._preprocessing_state is not None:
             checkpoint['preprocessing_contract'] = copy.deepcopy(self._preprocessing_state)
 
@@ -562,7 +570,9 @@ class YeastLitModule(pl.LightningModule):
                     lambda_arrest=self.hparams.lambda_arrest
                 )
             elif self.criterion is None:
-                if loss_type in ('mse_only', 'mse_smooth', 'h1', 'rel_l2', 'hybrid_mse_rel',
+                if loss_type == 'rel_l2_safe':
+                    self.criterion = loss_class(seq_len=self.hparams.seq_len)
+                elif loss_type in ('mse_only', 'mse_smooth', 'h1', 'rel_l2', 'hybrid_mse_rel',
                                  'phase_derivative', 'soft_dtw', 'hybrid_phase_deriv', 'hybrid_soft_dtw',
                                  'triple_dynamic', 'hybrid_phase_dtw'):
                     self.criterion = loss_class()
@@ -674,7 +684,7 @@ class YeastLitModule(pl.LightningModule):
 
         weights = torch.ones(len(x), dtype=torch.float32, device=self.device)
         if sample_weights is not None:
-            if self.hparams.loss_type not in ('mse_only', 'hybrid_mse_rel', 'rel_l2'):
+            if self.hparams.loss_type not in ('mse_only', 'hybrid_mse_rel', 'rel_l2', 'rel_l2_safe'):
                 raise ValueError('Nonuniform coreset weights require an explicitly supported per-sample loss')
             weights = sample_weights.to(device=self.device, dtype=torch.float32)
 
@@ -781,7 +791,7 @@ class YeastLitModule(pl.LightningModule):
         if pred.shape != y_v.shape or not torch.isfinite(pred).all() or not torch.isfinite(y_v).all():
             raise FloatingPointError('Nonfinite/misaligned normalized validation prediction or target')
         mse_monitor=F.mse_loss(pred,y_v)
-        normalized_loss=self.criterion(pred,y_v) if self.hparams.loss_type=='rel_l2' else mse_monitor
+        normalized_loss=self.criterion(pred,y_v) if self.hparams.loss_type in ('rel_l2','rel_l2_safe') else mse_monitor
         if not torch.isfinite(normalized_loss):
             raise FloatingPointError('Nonfinite normalized validation loss; refusing checkpoint selection')
         if physical_metric in ('normalized_loss','macro_trajectory_rel_l2','sample_channel_rel_l2'):
@@ -790,7 +800,7 @@ class YeastLitModule(pl.LightningModule):
             if dataloader_idx == 0:
                 self.log('val_loss_synth', normalized_loss, on_step=False, on_epoch=True,
                          add_dataloader_idx=False, sync_dist=True)
-            if dataloader_idx==0 and self.hparams.loss_type=='rel_l2':
+            if dataloader_idx==0 and self.hparams.loss_type in ('rel_l2','rel_l2_safe'):
                 self.log('val_mse_norm',mse_monitor,on_step=False,on_epoch=True,
                          add_dataloader_idx=False,sync_dist=True)
             target = batch[3].double()

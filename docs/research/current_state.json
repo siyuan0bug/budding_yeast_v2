@@ -1,26 +1,26 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-11-26T10:36:00+08:00",
+  "updated_at": "2026-11-27T19:25:00+08:00",
   "last_updated_by": "Antigravity",
   "canonical_journal": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/research/journal.md",
-  "latest_completed": "R29",
-  "latest_status": "r29_oos_drec_18runs_completed_analyzed",
-  "latest_result": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/oos_drec_r29_multiseed_20261126/tasks.json",
-  "latest_analysis": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/oos_drec_r29_multiseed_20261126/report.md",
-  "tracked_batch": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/oos_drec_r29_multiseed_20261126",
+  "latest_completed": "R30",
+  "latest_status": "r30_locked_metrics_and_rel_l2_safe_integrated_tested",
+  "latest_result": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/probes/loss_ablation_multiseed_20261127/summary_table.json",
+  "latest_analysis": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/research/journal.md",
+  "tracked_batch": null,
   "tracked_batch_active": false,
   "pending_confirmation": true,
   "new_training_started": false,
   "next_proposal": {
-    "status": "awaiting_user_direction_after_r29",
-    "action": "Choose between (A) Tempered/Exponent-Balanced DREC + anti-staleness OOS / 5-seed statistical verification on Budding, or (B) Cross-system validation of zero-hardcoding Track A DREC on Fission Yeast",
+    "status": "awaiting_user_baseline_rerun_scope_under_rel_l2_safe",
+    "action": "Confirm classic baseline rerun tier under rel_l2_safe (mutation & lhs pools under isolated profile w192_n4_m24_b128_lr0.0005_rel_l2_safe_e100-100-100-100-200), then proceed to zero-leakage active sampling / online generation algorithm design",
     "document": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/research/journal.md",
-    "scope": "No active training queue; awaiting user approval before any R30 run",
+    "scope": "No active training queue; rel_l2_safe loss + locked 3-group evaluation suite integrated and unit-tested",
     "blocking_questions": [
-      "Proceed with Direction A (Tempered DREC + 5-seed Budding confirmation) or Direction B (Cross-system Fission Yeast validation)?"
+      "Confirm which classic baselines (mutation / lhs tiers) to rerun under rel_l2_safe before launching GPU batches"
     ],
-    "probe": "R29_complete",
-    "probe_output": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/oos_drec_r29_multiseed_20261126/report.md"
+    "probe": "R30_complete",
+    "probe_output": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/probes/loss_ablation_multiseed_20261127/summary_table.json"
   },
   "constraints": {
     "generation_seed": 42,
@@ -48,7 +48,14 @@
     "min_lr": 1e-05,
     "normalization": "per-round cumulative synthetic training only",
     "checkpoint_choice": "source synthetic normalized validation loss best",
-    "relative_loss": "sample/channel, smooth eps=.01, no ratio clipping",
+    "training_loss_r30_plus": "rel_l2_safe (zero-hyperparam SafeRelativeL2Loss: ||pred-y||_2 / sqrt(||y||_2^2 + T) = RMSE_t / sqrt(mean_t(y^2)+1), isolated under rel_l2_safe profile dir; legacy R01-R29 runs kept isolated under rel_l2_eps0.01)",
+    "primary_metric": "mean_bounded_vrmse (All-39 Bounded Mean VRMSE, The Well / ODEBench R2+ = 1 - bVRMSE^2, fit_pass <= 0.50)",
+    "metric_version": "physical_bvrmse_safe_rel_l2_v4",
+    "core_evaluation_groups": [
+      "1. Waveform relative: mean_bounded_vrmse, median_bounded_vrmse, p75/p90_bounded_vrmse, mean_r2_pos, fit_pass_count/rate (<=0.50)",
+      "2. Physical absolute & safe relative: MAE, RMSE=sqrt(MSE), safe_sample_channel_rel_l2 (RMSE_t / sqrt(mean_t(y^2)+(s_v^ref)^2)); no WAPE, no macro_trajectory_rel_l2 as headline",
+      "3. Biological dynamics: six_group_accuracy, division_count_mae"
+    ],
     "wandb": "offline",
     "minimum_available_host_gib": 100
   },
@@ -64,17 +71,21 @@
     "R27 ours_pool_mode_bif_v2_synth (u_rel-gated mode switching drains 400-550 P5a/P5b arrest trajectories into P1/P2; 0/3 seeds beat Power)",
     "R28 unconditional flat-tau (tau=1.0 + 3-pt smooth) dose replacement (causes regression-to-the-mean dilution with gain_ratio=0.82-0.87 < 1.0, worsening P5b vs R27 and Track A DREC)",
     "R29 single-residual Rel-only DREC (ours_oos_rel_drec_pool: drops P5b count by -433 below random pool, exploding P5b MAE to 0.596 and rMAE to 0.1829)",
-    "R29 pure Ridge without explicit epistemic variance (alpha_u=0.0: ours_oos_pure_drec_pool / ours_hyb_pure_drec_pool under-sample CDH1[KO] and re-trigger zero-channel Rel L2 explosions 5.38/8.89)"
+    "R29 pure Ridge without explicit epistemic variance (alpha_u=0.0: ours_oos_pure_drec_pool / ours_hyb_pure_drec_pool under-sample CDH1[KO] and re-trigger zero-channel Rel L2 explosions 5.38/8.89)",
+    "R30 squared training losses (mse_only 79/126, smooth_l1_b1 79/126, vrmse_sq_safe 84/126: 4x overfitting and severe collapse vs first-power L2)",
+    "R30 vrmse_norm_t01 (tau=0.1: collapses biological dynamics across all 3 seeds, 6-Group 65.1%->52.1% and DivMAE 0.344->0.532 due to 10x overweighting of flat steady states over MASS/oscillators)",
+    "R30 vrmse_norm_t10 (tau=1.0: dominated by rel_l2_safe and rmse_norm on RMSE 2.22, Core-9 MSE 21.4, and bVRMSE 0.3583)",
+    "R30 legacy primary metrics sample_channel_rel_l2 (eps=0.01 zero-knockout explosion), macro_trajectory_rel_l2 (headline), and WAPE (excluded by user decision)"
   ],
-  "integrity": "Old real data have informed development; no claim of a fresh blind test. Verify active processes before any source edits. No automatic authorization for new long runs is conveyed by this file.",
+  "integrity": "Old real data have informed development; no claim of a fresh blind test. Verify active processes before any source edits. Never mix rel_l2_eps0.01 and rel_l2_safe runs in the same main ranking. No automatic authorization for new long runs is conveyed by this file.",
   "accepted_research_objective": {
-    "task": "Develop sampling algorithms (pool selection and/or legal query synthesis) for the fixed mutation-domain task with AAAI-level novelty that reproducibly outperform Random, Power and LCMD on the 126 real mutants under declared fair budgets",
+    "task": "Develop zero-leakage sampling / online active generation algorithms on the frozen mutation pool (under rel_l2_safe + locked 3-group evaluation metrics) that reproducibly beat Power and all classic baselines by >=10% and reach >=110/126 real mutants fit_pass <= 0.50 across 3 seeds",
     "allowed_actions": [
       "select from fixed mutation pool",
       "query synthesis outside pool through existing legal mutation and ODE rules"
     ],
     "fixed_data_foundation": true,
-    "lhs_role": "comparison only; not current development focus",
-    "background_domain_ablation": "deferred by user; not prerequisite to algorithm research"
+    "lhs_role": "comparison baseline pool (parallel rerun under rel_l2_safe pending user scope sign-off)",
+    "background_domain_ablation": "deferred by user; 100k pool generation rules confirmed frozen"
   }
 }

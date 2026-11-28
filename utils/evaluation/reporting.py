@@ -69,6 +69,10 @@ def export_sample_metrics(predictions,targets,names,path,*,source=None,pool_rows
     if len(names)!=len(targets) or len(predictions)!=len(targets):
         raise ValueError('Sample report arrays are not aligned')
     scales=channel_reference_scales(targets) if len(targets) else None
+    pred_pg=None
+    if len(targets) and np.asarray(targets).shape[1]==39:
+        from budding_yeast_v2.data.systems.budding.pattern_groups import pattern_group_metadata
+        pred_pg=pattern_group_metadata(predictions)
     rows=[]
     for i,(p,y,name,label) in enumerate(zip(predictions,targets,names,labels)):
         row=dict(mutant_name=str(name),metric_version=RELATIVE_L2_METRIC_VERSION)
@@ -76,6 +80,9 @@ def export_sample_metrics(predictions,targets,names,path,*,source=None,pool_rows
         if pool_rows is not None:row['pool_row']=int(pool_rows[i])
         if candidate_ids is not None:row['source_candidate_id']=int(candidate_ids[i])
         row.update(label)
+        if pred_pg is not None:
+            row['pred_pattern_group']=str(pred_pg['pattern_group_codes'][i])
+            row['pred_division_count']=int(pred_pg['observed_division_counts'][i])
         if metadata:
             for key,values in metadata.items():
                 value=values[i]
@@ -91,11 +98,26 @@ def organized_metrics(summary,*,source=None):
     """Compact serialization only: preserve shared metric computations unchanged."""
     result=dict(count=summary['count'])
     if source is not None:result['source']=source
-    for key in ('metric_version','primary_metric','metric_space','sample_channel_rel_l2'):
+    for key in ('metric_version','primary_metric','metric_space'):
         if key in summary:result[key]=summary[key]
+    if 'mean_bounded_vrmse' in summary:
+        core_block={}
+        for key in ('mean_bounded_vrmse','median_bounded_vrmse','p75_bounded_vrmse','p90_bounded_vrmse',
+                    'mean_r2_pos','fit_pass_count','fit_pass_rate','fit_pass_threshold'):
+            if key in summary:core_block[key]=summary[key]
+        if summary.get('all_variables'):
+            core_block['MAE']=summary['all_variables']['MAE']
+        for key in ('rmse','safe_sample_channel_rel_l2','median_safe_rel_l2','p90_safe_rel_l2',
+                    'six_group_accuracy','division_count_mae'):
+            if key in summary:
+                out_key='RMSE' if key=='rmse' else key
+                core_block[out_key]=summary[key]
+        result['core_metrics']=core_block
+    if 'sample_channel_rel_l2' in summary:
+        result['sample_channel_rel_l2']=summary['sample_channel_rel_l2']
     for key in ('all_39_vars','all_16_vars','core_9_vars'):
         if key in summary:result[key]=summary[key]
-    patterns=('six_group_confusion','division_count_mae')
+    patterns=('six_group_accuracy','six_group_confusion','division_count_mae')
     result['trajectory_metrics']={k:v for k,v in summary.items()
         if k not in ('count','metric_version','primary_metric','metric_space','sample_channel_rel_l2',
                      'all_variables','all_39_vars','all_16_vars','core_9_vars',*patterns)}
@@ -140,11 +162,23 @@ def save_real_evaluation(predictions,targets,names,output,*,plots=False,plot_wor
         images=output/'real_mutants';images.mkdir(exist_ok=True)
         context=context or {}
         description=' | '.join(f'{k}: {v}' for k,v in context.items())
+        pred_groups = None
+        if targets.shape[1] == 39:
+            from budding_yeast_v2.data.systems.budding.pattern_groups import pattern_group_metadata
+            pg = pattern_group_metadata(predictions)
+            pred_groups = (pg['pattern_group_codes'], pg['observed_division_counts'])
         tasks=[]
-        for p,y,name,row in zip(predictions,targets,names,rows):
+        for idx,(p,y,name,row) in enumerate(zip(predictions,targets,names,rows)):
             label=' | '.join(str(row[k]) for k in ('pattern_label','pattern_group') if k in row)
-            title=f"{name} | {label} | {description}\n"
-            title+=f"Rel-L2={row['rel_l2']:.5f} (sample/channel, physical) | MAE={row['MAE']:.5f} | MSE={row['MSE']:.5f} | Corr={row['correlation']:.5f} | bVRMSE={row['bounded_vrmse']:.4f} | R2+={row['r2_pos']:.4f} | All {targets.shape[1]} variables\n"
+            fit_tag='PASS' if row.get('fit_pass') else 'FAIL'
+            bio_tag=''
+            if pred_groups is not None and 'pattern_group' in row:
+                t_div = row.get('observed_division_count', '?')
+                p_grp, p_div = str(pred_groups[0][idx]), int(pred_groups[1][idx])
+                bio_tag = f" | Pred={p_grp} (Div:{t_div}->{p_div})"
+            title=f"{name} | {label}{bio_tag} | Fit={fit_tag} | {description}\n"
+            title+=f"bVRMSE={row['bounded_vrmse']:.4f} | R2+={row['r2_pos']:.4f} | SafeRelL2={row['safe_rel_l2']:.4f} | MAE={row['MAE']:.5f} | RMSE={row['RMSE']:.4f} | All {targets.shape[1]} variables\n"
+            title+=f"Secondary: MSE={row['MSE']:.5f} | Corr={row['correlation']:.5f} | Rel-L2={row['rel_l2']:.5f} (sample/channel, physical)\n"
             title+='\n'.join(textwrap.wrap('Mutations: '+get_real_mutations_str(name,system.system_id),width=160))
             tasks.append((p,y,title,str(images/(str(name).replace('/','_')+'.png')),
                           nrows,cols,system.horizon,system.variable_names))

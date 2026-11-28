@@ -149,7 +149,7 @@ class TrainingCurveLogger:
             labels.append(l4[0].get_label())
 
         ax1.set_xlabel('Epoch', fontsize=13, fontweight='bold')
-        ax1.set_ylabel('Normalized Relative L2 Loss (Log Scale)' if self.loss_type=='rel_l2' else 'Normalized Loss (Log Scale)', fontsize=13, fontweight='bold', color='#222222')
+        ax1.set_ylabel('Normalized Loss (Log Scale)', fontsize=13, fontweight='bold', color='#222222')
         ax1.set_yscale('log')
         ax1.tick_params(axis='y', labelcolor='#222222', labelsize=11)
         ax1.tick_params(axis='x', labelsize=11)
@@ -165,9 +165,13 @@ class TrainingCurveLogger:
             lines.extend(l5)
             labels.append(l5[0].get_label())
 
-            ax2.set_ylabel('Physical validation macro trajectory RelL2 (dimensionless)' if physical_label else
-                           r'Physical Space Relative $L_2$ Loss (dimensionless, Denorm)',
-                           fontsize=13, fontweight='bold', color=c_denorm_l2)
+            ax2.set_ylabel(
+                'Physical validation macro trajectory RelL2 (dimensionless)'
+                if (physical_label and 'Validation' in physical_label)
+                else 'Denorm Physical Bounded VRMSE (dimensionless, [0, 1])'
+                if (physical_label and 'VRMSE' in physical_label)
+                else r'Physical Space Relative $L_2$ Loss (dimensionless, Denorm)',
+                fontsize=13, fontweight='bold', color=c_denorm_l2)
             ax2.tick_params(axis='y', labelcolor=c_denorm_l2, labelsize=11)
             min_rel = np.nanmin(test_real_denorm[valid_denorm])
             max_rel = np.nanmax(test_real_denorm[valid_denorm])
@@ -274,7 +278,7 @@ def extract_and_plot_from_log(
                 if hm:
                     task_str = hm.group(1)
                     # Extract loss pattern if present
-                    for lt in ['hybrid_mse_rel', 'triple_dynamic', 'hybrid_bifurcate', 'hybrid_pino_colloc', 'hybrid_all', 'physics_informed', 'mse_only', 'rel_l2']:
+                    for lt in ['hybrid_mse_rel', 'triple_dynamic', 'hybrid_bifurcate', 'hybrid_pino_colloc', 'hybrid_all', 'physics_informed', 'mse_only', 'rel_l2_safe', 'rel_l2']:
                         if lt in task_str:
                             logger.loss_type = lt
                             break
@@ -429,17 +433,19 @@ def _round_panel(ax, history, title, context=None):
     checkpoint_name={'val_sample_channel_rel_l2':'validation sample/channel RelL2',
                      'val_macro_rel_l2':'validation macro RelL2',
                      'val_loss_synth':'normalized validation loss'}.get(monitor,monitor)
-    has_real=any('test_real_denorm_rel_l2' in row for row in history)
+    has_real_bvrmse=any('test_real_bvrmse' in row for row in history)
+    has_real=has_real_bvrmse or any('test_real_denorm_rel_l2' in row for row in history)
     for row in history:
         curve.record(row['epoch'],train_loss=row['train_loss'],
             val_synth=row.get('val_loss_synth',row.get('val_error') if not physical else None),
             test_synth=row.get('test_loss_synth'),test_real_norm=row.get('test_loss_real'),
-            test_real_denorm_rel_l2=(row.get('test_real_denorm_rel_l2') if has_real else
+            test_real_denorm_rel_l2=(row.get('test_real_bvrmse') if has_real_bvrmse else
+                row.get('test_real_denorm_rel_l2') if has_real else
                 row.get('val_error',row.get('val_macro_rel_l2')) if physical else None),
             lr=row['lr'])
     subtitle=' | '.join(f'{key}: {context[key]}' for key in
         ('model','loss','pool','method','seed') if key in context)
-    subtitle+='\nNormalization refitted on cumulative synthetic training; compare physical RelL2 across rounds'
+    subtitle+='\nNormalization refitted on cumulative synthetic training; compare physical bVRMSE / SafeRelL2 across rounds'
     criterion=[row.get('val_error',row.get('val_macro_rel_l2',float('nan'))) for row in history]
     checkpoint_info=None
     if np.isfinite(criterion).any():
@@ -447,8 +453,10 @@ def _round_panel(ax, history, title, context=None):
         checkpoint_info=(checkpoint_name,criterion[index],history[index]['epoch'])
         ax.axvline(history[index]['epoch'],color='#607d8b',ls=':',alpha=.5)
     if 'training_rows' in context:title+=f" | {context['training_rows']:,} synthetic training samples"
+    right_label=('Test Real Mutants Bounded VRMSE (Denorm Physical)' if has_real_bvrmse
+                 else physical_name if (physical and not has_real) else None)
     curve.plot(ax=ax,title=title,subtitle=subtitle,
-        physical_label=physical_name if physical and not has_real else None,
+        physical_label=right_label,
         checkpoint_info=checkpoint_info if has_real else None)
     # Keep the original five-curve panel unobscured; LR stays in log/history.
     warmup=context.get('warmup',0)
@@ -478,11 +486,26 @@ def performance_figure(records,path):
         return
     real=[r for r in records if 'real_mutants' in r['metrics']]
     if not real:return
-    fig,axes=plt.subplots(2,2,figsize=(11,8))
-    for ax,key in zip(axes.flat,('MAE','MSE','Relative L2','Correlation')):
-        selected_key=key
-        ax.plot([r['training_rows'] for r in real],
-                [r['metrics']['real_mutants']['all_variables'][selected_key] for r in real],marker='o',color='#1565c0')
-        ax.set(xlabel='Unique training samples',ylabel=selected_key,title='Real mutants: '+selected_key)
-        ax.grid(alpha=.25)
+    xs=[r['training_rows'] for r in real]
+    has_locked=all('mean_bounded_vrmse' in r['metrics']['real_mutants'] for r in real)
+    if has_locked:
+        panels=[
+            ('Bounded VRMSE ↓', [r['metrics']['real_mutants']['mean_bounded_vrmse'] for r in real]),
+            ('Fit Pass (<=0.50) ↑', [r['metrics']['real_mutants'].get('fit_pass_count', float('nan')) for r in real]),
+            ('Safe Rel L2 ↓', [r['metrics']['real_mutants'].get('safe_sample_channel_rel_l2', float('nan')) for r in real]),
+            ('MAE ↓', [r['metrics']['real_mutants']['all_variables']['MAE'] for r in real]),
+            ('RMSE ↓', [r['metrics']['real_mutants'].get('rmse', math.sqrt(max(r['metrics']['real_mutants']['all_variables']['MSE'],0.0))) for r in real]),
+            ('6-Group Acc (%) ↑', [100.0*r['metrics']['real_mutants']['six_group_accuracy'] if 'six_group_accuracy' in r['metrics']['real_mutants'] else float('nan') for r in real]),
+        ]
+        fig,axes=plt.subplots(2,3,figsize=(15,8))
+        for ax,(label,ys) in zip(axes.flat,panels):
+            ax.plot(xs,ys,marker='o',color='#1565c0')
+            ax.set(xlabel='Unique training samples',ylabel=label,title='Real mutants: '+label)
+            ax.grid(alpha=.25)
+    else:
+        fig,axes=plt.subplots(2,2,figsize=(11,8))
+        for ax,key in zip(axes.flat,('MAE','MSE','Relative L2','Correlation')):
+            ax.plot(xs,[r['metrics']['real_mutants']['all_variables'][key] for r in real],marker='o',color='#1565c0')
+            ax.set(xlabel='Unique training samples',ylabel=key,title='Real mutants: '+key)
+            ax.grid(alpha=.25)
     fig.tight_layout();fig.savefig(path,dpi=180);plt.close(fig)

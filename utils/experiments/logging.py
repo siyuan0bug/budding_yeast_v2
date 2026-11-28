@@ -67,9 +67,12 @@ def format_epoch_line(row, *, round_index, member, epochs, elapsed_s=None):
     """Console presentation only; CSV/W&B retain original names and precision."""
     fields=[f"train_loss={row['train_loss']:.6f}"]
     labels=(('val_loss_synth','val_synth'),('test_loss_synth','test_synth'),
-            ('test_loss_real','test_real'),('test_real_denorm_rel_l2','test_real_denorm'))
+            ('test_loss_real','test_real'),('test_real_bvrmse','test_real_denorm_bVRMSE'),
+            ('test_real_safe_rel_l2','test_real_denorm_safe_rel'))
     for key,label in labels:
         if key in row:fields.append(f"{label}={row[key]:.6f}")
+    if 'test_real_bvrmse' not in row and 'test_real_denorm_rel_l2' in row:
+        fields.append(f"test_real_denorm={row['test_real_denorm_rel_l2']:.6f}")
     monitor=row.get('validation_metric','val_macro_rel_l2')
     if monitor=='val_macro_rel_l2':fields.append(f"val_macro_rel_l2={row['val_error']:.6f}")
     elif monitor=='val_sample_channel_rel_l2':fields.append(f"val_rel_l2_phys={row['val_error']:.6f}")

@@ -132,7 +132,9 @@ def _run(root, protocol, config, pool_name, spec, directory, device, real_refere
         method=asdict(spec), device_type=str(device).split(':')[0], diagnostic_only=diagnostic_only,
         real_reference=None if real_reference is None else dict(path=str(Path(real_reference).resolve()),
                                                                sha256=file_sha256(real_reference)))
-    identity.update(output_schema='sampling_report_v5_physical_sc_smooth_eps001',training=asdict(config),sources=source_inventory())
+    schema = ('sampling_report_v6_bvrmse_safe_rel_l2' if config.loss == 'rel_l2_safe'
+              else 'sampling_report_v5_physical_sc_smooth_eps001')
+    identity.update(output_schema=schema,training=asdict(config),sources=source_inventory())
     if spec.ensemble and os.environ.get('SAMPLING_ENSEMBLE_PARALLEL','0')=='1':
         identity['ensemble_execution']='independent_spawn_parallel_when_acquiring'
     path=directory/'config.json'

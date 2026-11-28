@@ -54,8 +54,8 @@ def run_online_generation(protocol,pool,method,output,*,device='cpu',workers=4,b
     if method not in ONLINE_METHODS or min(workers,bank_size)<1:raise ValueError('Invalid online generation arguments')
     root=Path(protocol).resolve();root=root if root.is_dir() else root.parent
     definition=json.loads((root/'protocol.json').read_text());cfg=BenchmarkConfig(**definition['config']).validate()
-    if cfg.model!='fno' or cfg.loss!='rel_l2' or cfg.validation_metric!='normalized_loss':
-        raise ValueError('Online adapter requires FNO/rel_l2 with normalized validation best')
+    if cfg.model!='fno' or cfg.loss not in ('rel_l2','rel_l2_safe') or cfg.validation_metric!='normalized_loss':
+        raise ValueError('Online adapter requires FNO/rel_l2(or rel_l2_safe) with normalized validation best')
     if pool not in definition['pools']:raise ValueError('Unknown source pool')
     if pool=='lhs' and lhs_config is None:raise ValueError('LHS generation requires its frozen specification')
     if bank_size<workers:raise ValueError('Bank must cover all solver workers')

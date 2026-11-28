@@ -34,7 +34,7 @@ def analyze(root, output, previous=None):
             'unique_labels_accessed': completion['unique_labels_accessed']})
         for domain in ('real_mutants', 'synth_test', 'cross_pool_test'):
             values = report[domain]
-            assert values['metric_version'] == 'physical_sample_channel_rel_l2_smooth_eps001_v3'
+            assert values['metric_version'] in ('physical_sample_channel_rel_l2_smooth_eps001_v3', 'physical_bvrmse_safe_rel_l2_v4')
             row.update({domain+'_'+k: v for k, v in values['all_39_vars'].items()})
             matrix = np.asarray(values['pattern_metrics']['six_group_confusion'])
             row[domain+'_pattern_accuracy'] = float(matrix.trace()/matrix.sum())
