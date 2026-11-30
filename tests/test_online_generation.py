@@ -23,11 +23,16 @@ from test_sampling_benchmark import make_pool,config
 
 
 def test_online_signal_matches_declared_formula_not_a_clipped_loss():
+    from budding_yeast_v2.utils.training.losses import MSEOnlyLoss, SafeRelativeL2Loss
     y=torch.ones(2,3,4);p=y.clone();p[0]*=3
     scaled=batch_difficulty(p,y,'scaled_mse',1e-8)
     np.testing.assert_allclose(scaled,[4/(np.sqrt(12)+1e-8),0])
     relative=batch_difficulty(p,y,'relative_l2',.01)
     np.testing.assert_allclose(relative,[4/np.hypot(2,.01),0])
+    safe_crit=SafeRelativeL2Loss(seq_len=4)
+    np.testing.assert_allclose(batch_difficulty(p,y,'criterion',criterion=safe_crit),safe_crit.per_sample(p,y).numpy())
+    mse_crit=MSEOnlyLoss()
+    np.testing.assert_allclose(batch_difficulty(p,y,'criterion',criterion=mse_crit),mse_crit.per_sample(p,y).numpy())
     with pytest.raises(FloatingPointError):batch_difficulty(p*float('inf'),y,'scaled_mse',1e-8)
 
 
@@ -109,11 +114,26 @@ def test_generator_updates_do_not_block_main_loop_and_are_recoverable():
 
 def test_async_generator_failure_is_not_silently_treated_as_low_score():
     x=np.ones((2,3),np.float32)
-    worker=BackgroundOGAS(ConditionalOGAS(x,42,OGASConfig(width=4,diffusion_steps=2,updates=1)),2)
+    worker=BackgroundOGAS(ConditionalOGAS(x,42,OGASConfig(width=4,diffusion_steps=2,sampling_steps=2,updates=1)),2)
     try:
-        worker.observe(x,np.array([np.nan,1.]));worker.request(x)
+        worker.observe(x,np.array([np.nan,1.]),is_reference=np.ones(2,dtype=bool));worker.request(x)
         with pytest.raises(RuntimeError,match='generator failed'):worker.synchronize()
     finally:worker.close()
+
+
+def test_online_rate_limiter_paces_arrivals_and_simulation_trigger():
+    from budding_yeast_v2.utils.sampling.generation.online import OnlineGeneration
+    cfg=OnlineConfig(epochs=200,generation_epochs=120,steps_per_epoch=10,rate_limit=True)
+    fake=SimpleNamespace(config=cfg,target=10000,initial=SimpleNamespace(ids=np.arange(2000)),
+        queue=SimpleNamespace(limit=4),steps=0,steps_per_epoch=10)
+    assert OnlineGeneration._epoch_target(fake,1)==2067
+    assert OnlineGeneration._epoch_target(fake,60)==6000
+    assert OnlineGeneration._epoch_target(fake,120)==10000
+    assert OnlineGeneration._simulation_period(fake)==80
+    # At step 0, rate limiter prevents flooding beyond queue.limit ahead of initial.
+    assert OnlineGeneration._step_quota(fake)==2004
+    fake.steps=600  # halfway through 120*10=1200 generation steps
+    assert OnlineGeneration._step_quota(fake)==6004
 
 
 @pytest.mark.parametrize('kwargs',[dict(epochs=1),dict(generation_epochs=200),dict(replay_capacity=0),
@@ -134,7 +154,8 @@ def test_actual_online_canonical_ode_fno_and_resume_after_eval_failure(tmp_path,
     root=prepare_protocol({'mutation':source,'lhs':source},tmp_path/'protocol',cfg)
     kwargs=dict(workers=1,bank_size=4,diagnostic_only=True,
         online_config=dict(epochs=2,warmup=0,generation_epochs=1,steps_per_epoch=2,
-                           generator_every_steps=1,bootstrap_steps=1,replay_capacity=8,mixture_warmup_steps=1),
+                           generator_every_steps=1,bootstrap_steps=1,replay_capacity=8,
+                           mixture_warmup_steps=1,retrain_final=True),
         ogas_config=dict(width=12,diffusion_steps=4,updates=1,batch_size=4))
     original=FrozenCohorts.evaluate
     with monkeypatch.context() as local:
@@ -146,6 +167,9 @@ def test_actual_online_canonical_ode_fno_and_resume_after_eval_failure(tmp_path,
     assert report['accepted']==3 and report['newly_accepted']==1
     assert report['asynchronous_solver_training'] and report['training_exposure']=='dynamic'
     assert report['normalization']=='initial_train_frozen' and report['sources_unchanged']
+    assert report['rate_limit_enabled'] is True and report['retrain_final'] is True
+    assert report['retrain_epochs']==1 and report['retrain_metrics'] is not None
+    assert (directory/'retrain/eval/global_metrics_denorm.json').exists()
     assert report['optimizer_steps']==4 and report['training_draws']==16
     assert report['attempted_inputs']>=1 and report['solver_attempts_exact']
     assert report['accepted_by_epoch'][-1]['accepted']==3

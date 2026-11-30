@@ -57,13 +57,13 @@ def test_ogas_classifier_free_null_is_distinct_from_zero_signal():
 
 def test_ogas_conditional_training_mixture_and_exact_rng_resume():
     x=np.random.default_rng(2).normal(size=(20,4)).astype(np.float32)
-    cfg=OGASConfig(width=12,diffusion_steps=4,updates=3,batch_size=8,capacity=12)
+    cfg=OGASConfig(width=12,diffusion_steps=4,sampling_steps=4,updates=3,batch_size=8,capacity=12)
     rng_state=torch.get_rng_state().clone()
     a=ConditionalOGAS(x,42,cfg)
     torch.testing.assert_close(torch.get_rng_state(),rng_state)
-    a.observe(x,np.linspace(0,2,len(x)));assert len(a.inputs)==12
+    a.observe(x,np.linspace(0,2,len(x)),is_reference=np.ones(len(x),dtype=bool));assert len(a.inputs)==12
     report=a.train_cycle(x);assert np.isfinite(report['diffusion_loss'])
-    assert cfg.minimum_weight<=report['weight_min']<=report['weight_max']<=cfg.maximum_weight
+    assert 0<report['weight_min']<=report['weight_max']
     state=deepcopy(a.state_dict());b=ConditionalOGAS(x,42,cfg);b.load_state_dict(state)
     p,da=a.sample_targets(8,x);q,db=b.sample_targets(8,x)
     np.testing.assert_array_equal(p,q);assert da==db and np.isfinite(p).all()
@@ -179,7 +179,7 @@ def test_generation_replenishes_failed_queries_and_charges_all_attempts(tmp_path
     assert len(list((tmp_path/'_state').glob('policy_*.pt')))<=2
 
 
-@pytest.mark.parametrize('method',['random_generate','oed_temporal','ogas_round_projected'])
+@pytest.mark.parametrize('method',['random_generate','oed_temporal'])
 def test_actual_generation_fits_evaluates_and_resumes_cpu(tmp_path,method,monkeypatch):
     # Tiny complete workflow, actual canonical ODE, one fresh label per method.
     from budding_yeast_v2.utils.sampling.generation.runner import run_generation

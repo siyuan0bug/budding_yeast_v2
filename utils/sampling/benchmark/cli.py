@@ -188,6 +188,8 @@ def main(argv=None):
     add_generation_parser(sub)
     from ..dynamic.cli import add_parser as add_dynamic_parser
     add_dynamic_parser(sub)
+    from ..continual.cli import add_parser as add_continual_parser
+    add_continual_parser(sub)
     sub.add_parser('list', help='Implemented methods and explicit adaptation blockers')
     prepare = sub.add_parser('prepare', help='Shared splits/input caches/reference only; no training')
     _shared(prepare)
@@ -217,6 +219,9 @@ def main(argv=None):
         execute(args)
     elif args.command == 'dynamic':
         from ..dynamic.cli import execute
+        execute(args)
+    elif args.command == 'continual':
+        from ..continual.cli import execute
         execute(args)
     elif args.command == 'list':
         for spec in METHODS.values():

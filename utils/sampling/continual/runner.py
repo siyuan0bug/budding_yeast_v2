@@ -1,0 +1,781 @@
+"""Unified 200-epoch continual AL runner for AL4PDE/BMDAL/VeSSAL/Physics-PRE baselines.
+
+Matches OGAS, HGGS, PEAKS, and ERACS on a single shared continual contract:
+- 200 total epochs = 120 acquisition epochs (10 rounds x 12 ep) + 80 decay epochs
+- WSD learning-rate schedule (warmup -> stable peak LR -> cosine decay over final 80 ep)
+- Fixed steps/epoch = ceil(final_budget / batch_size) via balanced shuffled-tile draws
+- Single persistent model (or M=2 synchronized ensemble members for uncertainty methods)
+  with zero weight/optimizer resets across all 200 epochs
+- Full unlabelled candidate pool scoring by default (optional candidate_pool_size cap)
+"""
+from dataclasses import asdict, dataclass, replace
+import json
+import math
+import os
+from pathlib import Path
+import time
+
+import numpy as np
+import pytorch_lightning as pl
+from pytorch_lightning.callbacks import Callback
+import torch
+
+from budding_yeast_v2.data.dataset_archive import atomic_json, file_sha256, fingerprint
+from budding_yeast_v2.data.normalization import NormalizationStats
+from budding_yeast_v2.data.preprocessing_contract import TRAIN_FIT_SCOPE
+from budding_yeast_v2.data.yeast_datamodule import YeastDataModule
+from budding_yeast_v2.models.yeast_lit_module import YeastLitModule
+from budding_yeast_v2.utils.evaluation.checkpoints import Predictor, load_model_from_checkpoint
+from budding_yeast_v2.utils.experiments.curves import loss_figure
+from budding_yeast_v2.utils.experiments.logging import log_event, log_stage, tee_experiment_log
+from budding_yeast_v2.utils.experiments.resources import exclusive_gpu_slot, resource_slot
+from budding_yeast_v2.utils.training.artifacts import read_history, write_history
+from budding_yeast_v2.utils.training.monitoring import EpochTestMonitor
+from budding_yeast_v2.utils.training.runner import EpochSummaryCallback, make_trainer
+from ..benchmark.protocol import BenchmarkConfig, child_seed
+from ..benchmark.reports import save_progress_reports
+from ..benchmark.rounds import fit_round
+from ..benchmark.runner import _json_safe, experiment_lock, input_view, source_inventory
+from ..contracts import PoolInputs, QueriedTraining, SamplingContext
+from ..generation.cohorts import FrozenCohorts
+from ..generation.hggs_stages import GrowingDataset, checkpoint as atomic_checkpoint
+from ..query import LabelOracle
+from ..registry import METHODS, method_spec, select as registry_select
+
+
+CONTINUAL_METHODS = tuple(
+    name for name, spec in METHODS.items()
+    if spec.status == 'implemented' and spec.mode == 'incremental'
+)
+
+
+@dataclass(frozen=True)
+class ContinualConfig:
+    epochs: int | None = None  # Default None -> cfg.epochs[-1] (= 200).
+    acquisition_epochs: int | None = None  # Default None -> round(epochs * 0.6) (= 120).
+    warmup: int | None = None  # Default None -> min(cfg.warmup[-1], epochs - 1).
+    acquisition_rounds: int = 10  # 10 rounds x 800 samples (= 8,000 new; 12 ep/round).
+    steps_per_epoch: int | None = None  # Default None -> ceil(final_budget / batch_size) (= 79).
+    candidate_pool_size: int | None = None  # Default None -> score full 90k candidate pool.
+    lr_schedule: str = 'wsd'  # 'wsd' (120 stable + 80 cosine decay) or 'cosine'.
+    ensemble_members: int | None = None  # Default None -> cfg.ensemble_members (= 2) for ensemble methods, else 1.
+    retrain_final: bool = False  # Optional cold-start 200-epoch retrain on final 10k cohort.
+
+    def validate(self):
+        if self.epochs is not None and self.epochs < 2:
+            raise ValueError('Continual epochs must be >= 2')
+        if self.acquisition_epochs is not None and self.acquisition_epochs < 1:
+            raise ValueError('Continual acquisition_epochs must be >= 1')
+        if self.epochs is not None and self.acquisition_epochs is not None and self.acquisition_epochs >= self.epochs:
+            raise ValueError('Continual acquisition_epochs must be strictly less than epochs')
+        if self.warmup is not None and self.warmup < 0:
+            raise ValueError('Continual warmup must be non-negative')
+        if self.acquisition_rounds < 1:
+            raise ValueError('Continual acquisition_rounds must be >= 1')
+        if self.steps_per_epoch is not None and self.steps_per_epoch < 1:
+            raise ValueError('Continual steps_per_epoch must be >= 1')
+        if self.candidate_pool_size is not None and self.candidate_pool_size < 1:
+            raise ValueError('Continual candidate_pool_size must be >= 1')
+        if self.lr_schedule not in ('wsd', 'cosine'):
+            raise ValueError('Continual lr_schedule must be wsd or cosine')
+        if self.ensemble_members is not None and self.ensemble_members < 1:
+            raise ValueError('Continual ensemble_members must be >= 1')
+        return self
+
+
+def _distribute(total, parts):
+    total = max(int(total), int(parts))
+    values = np.full(int(parts), total // int(parts), dtype=int)
+    values[:total % int(parts)] += 1
+    return values.tolist()
+
+
+def continual_schedule(initial_budget, final_budget, total_epochs, acq_epochs, acq_rounds):
+    initial_budget, final_budget = int(initial_budget), int(final_budget)
+    remaining = final_budget - initial_budget
+    if remaining < 1:
+        raise ValueError('Continual AL requires final_budget > initial_budget')
+    rounds = min(int(acq_rounds), remaining)
+    additions = np.full(rounds, remaining // rounds, dtype=int)
+    additions[:remaining % rounds] += 1
+    budgets = tuple(np.r_[initial_budget, initial_budget + np.cumsum(additions)].astype(int).tolist())
+    total = max(int(total_epochs), rounds + 1)
+    acq = max(rounds, min(total - 1, int(acq_epochs)))
+    finish = total - acq
+    epochs = tuple(_distribute(acq, rounds) + [int(finish)])
+    return rounds, budgets, epochs
+
+
+class _ContinualMemberTracker(Callback):
+    """Track overall best validation weights and persist live end-of-stage weights."""
+
+    def __init__(self, best_path, last_path, monitor, *, best_score=float('inf'), best_epoch=None):
+        super().__init__()
+        self.best_path = Path(best_path)
+        self.last_path = Path(last_path)
+        self.monitor = monitor
+        self.best_score = float(best_score)
+        self.best_epoch = best_epoch
+
+    def on_train_epoch_end(self, trainer, pl_module):
+        epoch = int(trainer.current_epoch) + 1
+        value = float(trainer.callback_metrics[self.monitor])
+        if not math.isfinite(value):
+            raise FloatingPointError(f'Nonfinite continual validation metric {self.monitor}')
+        if value < self.best_score:
+            self.best_score = value
+            self.best_epoch = epoch
+            atomic_checkpoint(trainer, self.best_path, weights_only=True)
+        if epoch == trainer.max_epochs:
+            atomic_checkpoint(trainer, self.last_path, weights_only=True)
+
+
+def _prepare_frozen_datamodule(dataset_path, cfg, validation, reference, reference_ids, training, fixed_draws):
+    dm = YeastDataModule(
+        dataset_path=str(dataset_path),
+        batch_size_synth=cfg.batch_size,
+        val_batch_size=cfg.prediction_batch_size,
+        num_workers=0,
+        seed=cfg.seed,
+        use_adj_matrix=False,
+        norm_type='log1p',
+        fit_scope=TRAIN_FIT_SCOPE,
+    )
+    dm.setup('fit')
+    norm = NormalizationStats.from_datamodule(dm)
+    for key in ('mean_y', 'std_y', 'p_mean', 'p_std', 's_c'):
+        value = getattr(reference, key)
+        setattr(norm, key, None if value is None else value.detach().cpu().clone())
+    norm.bind(dm)
+    dm._dataset_contract = dict(
+        dm._dataset_contract,
+        normalization_reference=dict(
+            scope='already_revealed_shared_initial_training',
+            count=len(reference_ids),
+            rows_sha256=fingerprint(list(map(int, reference_ids))),
+            version='continual_al_v1',
+        ),
+    )
+    dm.set_validation_data(validation, metric=cfg.validation_metric)
+    dataset = GrowingDataset(norm, draws=fixed_draws)
+    dataset.refresh(training)
+    dm.train_dataset_synth = dataset
+    dm.num_workers = 0
+    dm.drop_last_train = False
+    return dm, norm
+
+
+def _advance_member(
+    member_index,
+    stage_end,
+    total_epochs,
+    warmup,
+    lr_schedule,
+    stable_epochs,
+    cfg,
+    dm,
+    member_dir,
+    model_seed,
+    identity,
+    device,
+    monitor,
+    monitoring,
+    wandb_run,
+    plot_context,
+):
+    member_dir = Path(member_dir)
+    member_dir.mkdir(parents=True, exist_ok=True)
+    resume_path = member_dir / 'resume.ckpt'
+    best_path = member_dir / 'model.ckpt'
+    last_path = member_dir / 'last_weights.ckpt'
+    meta_path = member_dir / 'member_state.json'
+    state = json.loads(meta_path.read_text()) if meta_path.exists() else {}
+    best_score = float(state.get('best_score', float('inf')))
+    best_epoch = state.get('best_epoch')
+    completed_epoch = int(state.get('completed_epoch', 0))
+
+    if completed_epoch >= stage_end and last_path.exists() and best_path.exists():
+        history = read_history(member_dir / 'history.csv')
+        return dict(
+            completed_epoch=completed_epoch,
+            best_score=best_score,
+            best_epoch=best_epoch,
+            optimizer_steps=int(state['optimizer_steps']),
+            adam_step=float(state['adam_step']),
+            history=history,
+        )
+
+    pl.seed_everything(model_seed, workers=True)
+    dm.loader_generator = torch.Generator().manual_seed(model_seed)
+    model = YeastLitModule(
+        model_name=cfg.model,
+        num_vars=dm.num_vars,
+        param_dim=dm.num_params,
+        width=cfg.width,
+        modes=cfg.modes,
+        n_blocks=cfg.n_blocks,
+        loss_type=cfg.loss,
+        lr=cfg.lr,
+        weight_decay=cfg.weight_decay,
+        max_epochs=int(total_epochs),
+        warmup_epochs=int(warmup),
+        min_lr=cfg.min_lr,
+        norm_type=dm.norm_type,
+        seq_len=dm.T_STEPS,
+        system_id=dm.system_id,
+        lr_schedule=lr_schedule,
+        stable_epochs=int(stable_epochs),
+    )
+    if cfg.loss == 'rel_l2':
+        model.criterion.eps = cfg.relative_l2_eps
+
+    test_monitor = EpochTestMonitor(monitoring, batch_size=dm.val_batch_size) if (monitoring and member_index == 0) else None
+    recorder = EpochSummaryCallback(
+        output=member_dir,
+        identity=identity,
+        generator=dm.loader_generator,
+        wandb_run=wandb_run if member_index == 0 else None,
+        round_index=0,
+        member=member_index,
+        monitor=monitor,
+        test_monitor=test_monitor,
+    )
+    tracker = _ContinualMemberTracker(
+        best_path, last_path, monitor, best_score=best_score, best_epoch=best_epoch
+    )
+    callbacks = ([test_monitor] if test_monitor is not None else []) + [recorder, tracker]
+    accelerator = 'gpu' if str(device).startswith('cuda') else 'cpu'
+    device_index = int(str(device).split(':')[1]) if ':' in str(device) else 0
+    trainer = make_trainer(
+        max_epochs=int(stage_end),
+        logger=False,
+        enable_checkpointing=False,
+        callbacks=callbacks,
+        accelerator=accelerator,
+        devices=[device_index] if accelerator == 'gpu' else 1,
+        enable_progress_bar=False,
+        enable_model_summary=False,
+    )
+    ckpt_arg = str(resume_path) if resume_path.exists() else None
+    trainer.fit(model, datamodule=dm, ckpt_path=ckpt_arg, weights_only=False)
+    atomic_checkpoint(trainer, resume_path, weights_only=False)
+    opt = trainer.optimizers[0]
+    adam_steps = [float(s['step']) for s in opt.state.values() if 'step' in s]
+    adam_step = max(adam_steps, default=0.0)
+    steps = int(trainer.global_step)
+    history = recorder.history
+    write_history(member_dir / 'history.csv', history)
+    if member_index == 0:
+        loss_figure(
+            history,
+            member_dir / 'loss.png',
+            title=f'Continual AL ({identity.get("method", "")})',
+            context=dict(
+                plot_context,
+                training_rows=len(dm.train_dataset_synth.training.inputs.ids),
+                warmup=warmup,
+            ),
+        )
+    model.cpu()
+    del trainer, model
+    if str(device).startswith('cuda'):
+        torch.cuda.empty_cache()
+
+    updated = dict(
+        completed_epoch=int(stage_end),
+        best_score=float(tracker.best_score),
+        best_epoch=int(tracker.best_epoch) if tracker.best_epoch is not None else None,
+        optimizer_steps=steps,
+        adam_step=adam_step,
+        last_weights_sha256=file_sha256(last_path),
+        best_weights_sha256=file_sha256(best_path),
+    )
+    atomic_json(meta_path, updated)
+    return dict(updated, history=history)
+
+
+def run_continual(
+    protocol,
+    pool,
+    method,
+    output,
+    *,
+    device='cpu',
+    continual_config=None,
+    lhs_config=None,
+    diagnostic_only=False,
+    plots=False,
+    wandb_enabled=False,
+):
+    if method not in CONTINUAL_METHODS:
+        raise ValueError(f'Unsupported continual method {method!r}; choose from {CONTINUAL_METHODS}')
+    spec = method_spec(method)
+    if spec.mutation_only and pool != 'mutation':
+        raise ValueError(f'{method} requires mutation pool metadata; not supported on {pool}')
+    continual = ContinualConfig(**(continual_config or {})).validate()
+    root = Path(protocol).resolve()
+    root = root if root.is_dir() else root.parent
+    definition = json.loads((root / 'protocol.json').read_text())
+    cfg = BenchmarkConfig(**definition['config']).validate()
+    if pool not in definition['pools']:
+        raise ValueError(f'Unknown pool {pool!r}')
+    if cfg.budgets[-1] <= cfg.budgets[0]:
+        raise ValueError('Continual experiment requires final budget > initial budget')
+
+    total_epochs = int(cfg.epochs[-1]) if continual.epochs is None else int(continual.epochs)
+    acq_epochs = (
+        max(1, int(round(total_epochs * 0.6)))
+        if continual.acquisition_epochs is None
+        else int(continual.acquisition_epochs)
+    )
+    warmup = (
+        min(int(cfg.warmup[-1]), max(0, total_epochs - 1))
+        if continual.warmup is None
+        else int(continual.warmup)
+    )
+    if not 0 <= warmup < total_epochs or not 1 <= acq_epochs < total_epochs:
+        raise ValueError('Invalid resolved continual epochs/warmup/acquisition_epochs')
+
+    initial_budget, final_budget = int(cfg.budgets[0]), int(cfg.budgets[-1])
+    acq_rounds, stage_budgets, stage_epochs = continual_schedule(
+        initial_budget, final_budget, total_epochs, acq_epochs, continual.acquisition_rounds
+    )
+    stage_ends = np.cumsum(stage_epochs).astype(int).tolist()
+    steps_per_epoch = (
+        int(continual.steps_per_epoch)
+        if continual.steps_per_epoch is not None
+        else math.ceil(final_budget / cfg.batch_size)
+    )
+    fixed_draws = steps_per_epoch * cfg.batch_size
+    n_members = (
+        int(continual.ensemble_members)
+        if continual.ensemble_members is not None
+        else (int(cfg.ensemble_members) if spec.ensemble else 1)
+    )
+    if spec.ensemble and n_members < 2:
+        raise ValueError(f'Ensemble continual method {method!r} requires at least 2 members')
+
+    monitor = {
+        'normalized_loss': 'val_loss_synth',
+        'sample_channel_rel_l2': 'val_sample_channel_rel_l2',
+        'macro_trajectory_rel_l2': 'val_macro_rel_l2',
+    }[cfg.validation_metric]
+
+    settings = dict(
+        workflow='continual_pool_al_wsd_v1',
+        protocol=definition['fingerprint'],
+        pool=pool,
+        method=method,
+        seed=cfg.seed,
+        training=asdict(cfg),
+        continual=asdict(continual),
+        resolved=dict(
+            total_epochs=total_epochs,
+            acquisition_epochs=int(sum(stage_epochs[:-1])),
+            finish_epochs=int(stage_epochs[-1]),
+            warmup=warmup,
+            acquisition_rounds=acq_rounds,
+            stage_budgets=list(stage_budgets),
+            stage_epochs=list(stage_epochs),
+            steps_per_epoch=steps_per_epoch,
+            total_optimizer_steps=steps_per_epoch * total_epochs,
+            lr_schedule=continual.lr_schedule,
+            ensemble_members=n_members,
+            candidate_pool_size=continual.candidate_pool_size,
+        ),
+        normalization='initial_train_frozen',
+        training_exposure='continual_fixed_steps',
+        sources=source_inventory(),
+        diagnostic_only=diagnostic_only,
+        lhs_config_sha256=None if lhs_config is None else file_sha256(lhs_config),
+    )
+
+    from ..layout import experiment_directory
+    directory = experiment_directory(output, cfg, pool, method, kind='continual')
+    with (
+        experiment_lock(directory),
+        resource_slot('experiment', 'continual pool AL experiment'),
+        exclusive_gpu_slot(device),
+        tee_experiment_log(directory / 'train.log'),
+    ):
+        state_dir = directory / '_state'
+        state_dir.mkdir(parents=True, exist_ok=True)
+        config_path = directory / 'config.json'
+        if config_path.exists() and json.loads(config_path.read_text()) != settings:
+            raise ValueError('Continual AL configuration/source changed; use a new experiment directory')
+        atomic_json(config_path, settings)
+        done = state_dir / 'completion.json'
+        if done.exists():
+            report = json.loads(done.read_text())
+            if report.get('accepted') != final_budget:
+                raise ValueError('Completed continual AL budget mismatch')
+            for relative, digest in report['artifacts'].items():
+                if file_sha256(directory / relative) != digest:
+                    raise ValueError(f'Completed continual artifact changed: {relative}')
+            for relative, digest in definition['artifacts'].items():
+                if file_sha256(root / relative) != digest:
+                    raise ValueError('Frozen protocol artifact changed')
+            return directory
+
+        with resource_slot('data', 'continual AL frozen cohorts'):
+            cohorts = FrozenCohorts(
+                root, pool, cfg, diagnostic_only=diagnostic_only, lhs_config=lhs_config, verify_generation=False
+            )
+            with np.load(root / f'{pool}_inputs.npz', allow_pickle=False) as z:
+                inputs = {k: z[k] for k in z.files}
+            with np.load(root / f'{pool}_split.npz') as z:
+                allowed = z['candidates']
+            if final_budget > len(allowed):
+                raise ValueError('Continual final budget exceeds candidate pool size')
+            oracle = LabelOracle(cohorts.source, allowed, state_dir / 'label_access.json', track=spec.track)
+            reference_ids = cohorts.initial_rows.copy()
+            initial_truth = oracle.reveal(reference_ids)['data']
+            reference = NormalizationStats.fit(cohorts.initial_inputs.params, initial_truth)
+            stream = directory / 'stream'
+            stream.mkdir(exist_ok=True)
+            init_snapshot = stream / 'initial_dataset.json'
+            if not init_snapshot.exists():
+                cohorts.source.snapshot(
+                    init_snapshot,
+                    reference_ids,
+                    provenance=dict(role='continual_initial_normalization_fit', source_trajectories_copied=False),
+                )
+            metadata = None
+            if spec.family == 'ours':
+                keys = ('candidate_metadata_json', 'overrides_json') if 'overrides_json' in cohorts.source.fields else ('candidate_metadata_json',)
+                raw = cohorts.source.read(np.arange(cohorts.source.count), keys)
+                metadata = [json.loads(str(row)) for row in raw['candidate_metadata_json']]
+                if 'overrides_json' in raw:
+                    for row, override in zip(metadata, raw['overrides_json']):
+                        row['_effective_overrides'] = json.loads(str(override))
+                metadata = tuple(metadata)
+
+        state_file = state_dir / 'continual_state.json'
+        if state_file.exists():
+            saved_state = json.loads(state_file.read_text())
+            selected = list(map(int, saved_state['selected_ids']))
+            stage_records = list(saved_state['stage_records'])
+        else:
+            selected = list(map(int, reference_ids))
+            stage_records = []
+
+        context_base = dict(
+            model=cfg.model,
+            loss=cfg.loss,
+            pool=pool,
+            method=f'{method}_continual',
+            training_rows=final_budget,
+            seed=cfg.seed,
+            warmup=warmup,
+        )
+        wandb_run = None
+        started = time.monotonic()
+        try:
+            if wandb_enabled:
+                import wandb
+                os.environ['WANDB_MODE'] = 'offline'
+                wandb_run = wandb.init(
+                    project='budding_sampling_continual',
+                    mode='offline',
+                    dir=str(state_dir),
+                    config=settings,
+                )
+
+            primary_history = read_history(stream / 'history.csv') if (stream / 'history.csv').exists() else []
+            for stage_idx, (budget, stage_end) in enumerate(zip(stage_budgets, stage_ends)):
+                if stage_idx < len(stage_records):
+                    continue
+                if len(selected) != budget:
+                    raise RuntimeError(f'Continual stage {stage_idx} row count {len(selected)} != expected {budget}')
+                stage_data = oracle.reveal(selected)['data']
+                stage_training = QueriedTraining(input_view(inputs, selected, metadata), stage_data)
+                dm, norm = _prepare_frozen_datamodule(
+                    init_snapshot, cfg, cohorts.validation, reference, reference_ids, stage_training, fixed_draws
+                )
+                member_summaries = []
+                for m in range(n_members):
+                    member_dir = stream if m == 0 else state_dir / f'member_{m}'
+                    m_identity = dict(
+                        workflow=settings['workflow'],
+                        configuration=fingerprint(settings),
+                        method=method,
+                        member=m,
+                        experiment_seed=cfg.seed,
+                    )
+                    with log_stage(
+                        'continual stage training',
+                        method=method,
+                        stage=stage_idx,
+                        member=m,
+                        samples=budget,
+                        end_epoch=stage_end,
+                    ):
+                        summary = _advance_member(
+                            m,
+                            stage_end,
+                            total_epochs,
+                            warmup,
+                            continual.lr_schedule,
+                            int(sum(stage_epochs[:-1])),
+                            cfg,
+                            dm,
+                            member_dir,
+                            child_seed(cfg.seed, 'continual_model', 0, m),
+                            m_identity,
+                            device,
+                            monitor,
+                            cohorts.monitoring,
+                            wandb_run,
+                            context_base,
+                        )
+                    member_summaries.append(summary)
+                    if m == 0:
+                        primary_history = summary['history']
+
+                selection_info = None
+                if stage_idx < acq_rounds:
+                    next_budget = stage_budgets[stage_idx + 1]
+                    add_count = next_budget - len(selected)
+                    live_members = []
+                    for m in range(n_members):
+                        m_dir = stream if m == 0 else state_dir / f'member_{m}'
+                        m_model, _ = load_model_from_checkpoint(m_dir / 'last_weights.ckpt', device=device)
+                        live_members.append(m_model)
+                    predictor = Predictor(
+                        live_members,
+                        norm,
+                        stage_data.shape[-1],
+                        device,
+                        cfg.prediction_batch_size,
+                        child_seed(cfg.seed, 'continual_feature_sketch', stage_idx),
+                    )
+                    selected_set = set(selected)
+                    remaining = np.asarray([int(r) for r in allowed if int(r) not in selected_set], dtype=int)
+                    if continual.candidate_pool_size is not None and len(remaining) > continual.candidate_pool_size:
+                        cand_rng = np.random.default_rng(child_seed(cfg.seed, 'continual_candidate_subsample', stage_idx))
+                        remaining = np.sort(cand_rng.choice(remaining, continual.candidate_pool_size, replace=False))
+                    sel_ctx = SamplingContext(
+                        input_view(inputs, remaining, metadata),
+                        stage_training,
+                        predictor,
+                        child_seed(cfg.seed, 'continual_selection', stage_idx),
+                        device,
+                        cfg.sketch_dim,
+                        oracle.scoring_reader if spec.track == 'B' else None,
+                    )
+                    sel_started = time.monotonic()
+                    with resource_slot('scoring', f'continual AL selection ({method})'):
+                        sel_result = registry_select(method, sel_ctx, add_count)
+                    sel_seconds = time.monotonic() - sel_started
+                    for m_model in live_members:
+                        m_model.cpu()
+                    del live_members, predictor
+                    if str(device).startswith('cuda'):
+                        torch.cuda.empty_cache()
+
+                    chosen = list(map(int, sel_result.ids))
+                    if len(chosen) != add_count or set(chosen) & selected_set:
+                        raise RuntimeError('Continual selector returned duplicate or wrong-sized batch')
+                    selected.extend(chosen)
+                    selection_info = dict(
+                        added=add_count,
+                        candidate_pool_evaluated=len(remaining),
+                        seconds=sel_seconds,
+                        diagnostics=_json_safe(sel_result.diagnostics),
+                    )
+                    log_event(
+                        'ACQUIRE',
+                        'continual pool AL batch selected',
+                        method=method,
+                        stage=stage_idx,
+                        end_epoch=stage_end,
+                        added=add_count,
+                        total_selected=len(selected),
+                        seconds=round(sel_seconds, 2),
+                    )
+
+                stage_records.append(
+                    dict(
+                        stage=stage_idx,
+                        training_rows=budget,
+                        stage_epochs=int(stage_epochs[stage_idx]),
+                        end_epoch=int(stage_end),
+                        optimizer_steps_total=int(member_summaries[0]['optimizer_steps']),
+                        adam_step=float(member_summaries[0]['adam_step']),
+                        best_validation_error=float(member_summaries[0]['best_score']),
+                        best_epoch=member_summaries[0]['best_epoch'],
+                        selection=selection_info,
+                    )
+                )
+                atomic_json(state_file, dict(selected_ids=selected, stage_records=stage_records))
+
+            final_snapshot = stream / 'dataset.json'
+            cohorts.source.snapshot(
+                final_snapshot,
+                selected,
+                provenance=dict(
+                    role='continual_final_cohort',
+                    method=method,
+                    workflow=settings['workflow'],
+                    source_trajectories_copied=False,
+                ),
+            )
+            primary_model, _ = load_model_from_checkpoint(stream / 'model.ckpt', device=device)
+            primary_predictor = Predictor(
+                [primary_model], reference, initial_truth.shape[-1], device, cfg.prediction_batch_size
+            )
+            with log_stage('continual independent evaluation', method=method, samples=len(selected)):
+                metrics = cohorts.evaluate(
+                    primary_predictor,
+                    stream / 'eval',
+                    0,
+                    len(selected),
+                    plots=plots,
+                    context={k: v for k, v in context_base.items() if k not in ('warmup', 'loss')},
+                )
+            save_progress_reports(
+                directory,
+                [dict(round=0, training_rows=len(selected), metrics=metrics)],
+                [(0, primary_history)],
+                {0: context_base},
+                stream,
+            )
+            primary_model.cpu()
+            if wandb_run is not None:
+                wandb_run.log({
+                    f'evaluation/{k}/sample_channel_rel_l2_physical': v['sample_channel_rel_l2']
+                    for k, v in metrics.items()
+                })
+
+            ensemble_metrics = None
+            if n_members > 1:
+                ens_models = []
+                for m in range(n_members):
+                    m_dir = stream if m == 0 else state_dir / f'member_{m}'
+                    m_model, _ = load_model_from_checkpoint(m_dir / 'model.ckpt', device=device)
+                    ens_models.append(m_model)
+                ens_predictor = Predictor(
+                    ens_models, reference, initial_truth.shape[-1], device, cfg.prediction_batch_size
+                )
+                with log_stage('continual ensemble evaluation', method=method, members=n_members):
+                    ensemble_metrics = cohorts.evaluate(
+                        ens_predictor,
+                        directory / 'eval_ensemble',
+                        0,
+                        len(selected),
+                        plots=False,
+                        context={k: v for k, v in context_base.items() if k not in ('warmup', 'loss')},
+                    )
+                for m_model in ens_models:
+                    m_model.cpu()
+
+            retrain_metrics = None
+            retrain_dir = directory / 'retrain'
+            if continual.retrain_final:
+                if str(device).startswith('cuda'):
+                    torch.cuda.empty_cache()
+                retrain_dir.mkdir(exist_ok=True)
+                full_training = QueriedTraining(
+                    input_view(inputs, selected, metadata), cohorts.source.read(selected)['data']
+                )
+                retrain_epochs = int(cfg.epochs[-1])
+                retrain_warmup = min(int(cfg.warmup[-1]), max(0, retrain_epochs - 1))
+                retrain_cfg = replace(cfg, budgets=(len(selected),), epochs=(retrain_epochs,), warmup=(retrain_warmup,))
+                retrain_context = dict(
+                    model=cfg.model,
+                    loss=cfg.loss,
+                    pool=pool,
+                    method=f'{method}_continual_retrain',
+                    training_rows=len(selected),
+                    seed=cfg.seed,
+                    warmup=retrain_warmup,
+                )
+                with log_stage('continual collected-set cold-start retrain', method=method, epochs=retrain_epochs):
+                    rmodel, rnorm, _ = fit_round(
+                        retrain_cfg,
+                        0,
+                        full_training,
+                        cohorts.validation,
+                        retrain_dir,
+                        child_seed(cfg.seed, 'retrain', 0, 0),
+                        device=device,
+                        dataset_path=final_snapshot,
+                        identity=dict(
+                            workflow=settings['workflow'],
+                            role='cold_start_final_retrain',
+                            configuration=fingerprint(settings),
+                        ),
+                        state_dir=state_dir / 'retrain_primary',
+                        plot_context=retrain_context,
+                        monitoring=cohorts.monitoring,
+                        wandb_run=wandb_run,
+                    )
+                rpredictor = Predictor([rmodel], rnorm, initial_truth.shape[-1], device, cfg.prediction_batch_size)
+                with log_stage('continual collected-set cold-start evaluation', samples=len(selected)):
+                    retrain_metrics = cohorts.evaluate(
+                        rpredictor,
+                        retrain_dir / 'eval',
+                        0,
+                        len(selected),
+                        plots=plots,
+                        context={k: v for k, v in retrain_context.items() if k not in ('warmup', 'loss')},
+                    )
+                rmodel.cpu()
+
+            # Retire heavy resume checkpoints once all stages and evaluations succeed.
+            for m in range(n_members):
+                m_dir = stream if m == 0 else state_dir / f'member_{m}'
+                (m_dir / 'resume.ckpt').unlink(missing_ok=True)
+
+            report = dict(
+                status='complete',
+                accepted=len(selected),
+                shared_initial_labels=len(reference_ids),
+                newly_accepted=len(selected) - len(reference_ids),
+                unique_labels_accessed=len(oracle.revealed),
+                logical_label_reads=oracle.accesses,
+                optimizer_steps=int(stage_records[-1]['optimizer_steps_total']),
+                adam_step=float(stage_records[-1]['adam_step']),
+                main_model_resets=0,
+                ensemble_members=n_members,
+                lr_schedule=continual.lr_schedule,
+                total_epochs=total_epochs,
+                acquisition_epochs=int(sum(stage_epochs[:-1])),
+                finish_epochs=int(stage_epochs[-1]),
+                steps_per_epoch=steps_per_epoch,
+                acquisition_rounds=acq_rounds,
+                stage_budgets=list(stage_budgets),
+                stage_epochs=list(stage_epochs),
+                stage_records=stage_records,
+                stream_metrics=metrics,
+                ensemble_metrics=ensemble_metrics,
+                retrain_final=continual.retrain_final,
+                retrain_epochs=int(cfg.epochs[-1]) if continual.retrain_final else None,
+                retrain_metrics=retrain_metrics,
+                normalization='initial_train_frozen',
+                training_exposure='continual_fixed_steps',
+                seconds=time.monotonic() - started,
+                sources_unchanged=True,
+                source_trajectories_copied=False,
+            )
+            artifact_paths = [
+                *stream.rglob('*'),
+                *(retrain_dir.rglob('*') if retrain_dir.exists() else ()),
+                *((directory / 'eval_ensemble').rglob('*') if (directory / 'eval_ensemble').exists() else ()),
+                state_dir / 'continual_state.json',
+                state_dir / 'label_access.json',
+                *(directory / 'eval').glob('*.json'),
+                *(directory / 'eval').glob('*.csv'),
+                directory / 'performance.csv',
+            ]
+            report['artifacts'] = {
+                str(p.relative_to(directory)): file_sha256(p)
+                for p in sorted(set(artifact_paths))
+                if p.is_file()
+            }
+            atomic_json(done, report)
+            log_event('COMPLETE', 'continual pool AL experiment', path=directory, samples=len(selected))
+            return directory
+        finally:
+            if wandb_run is not None:
+                wandb_run.finish()

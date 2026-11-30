@@ -28,8 +28,12 @@ def select(context, budget, name):
             with torch.random.fork_rng(devices=[]):
                 torch.manual_seed(context.seed)
                 indices = _power_sample_indices(scores, budget, beta=1.)
+        criterion = getattr(context.predictor.members[0], 'criterion', None)
+        unc_label = (f'mean {type(criterion).__name__} disagreement'
+                     if criterion is not None and callable(getattr(criterion, 'per_sample', None))
+                     else 'mean MSE disagreement')
         diagnostics = dict(ensemble_members=len(context.predictor.members),
-                           uncertainty='mean MSE disagreement', power_beta=1.)
+                           uncertainty=unc_label, power_beta=1.)
     elif name.startswith(('max_dist_', 'coreset_', 'lcmd_', 'bait_')):
         latent = name.endswith('_ll')
         candidate = context.predictor.features(pool, context.sketch_dim, latent)
@@ -60,15 +64,22 @@ def select(context, budget, name):
     elif name == 'residual_topk':
         if context.label_reader is None:
             raise PermissionError('True-error selection belongs to labelled track B')
+        from .regression import resolve_criterion
+        criterion = resolve_criterion(context.predictor)
         scores = np.empty(len(pool.ids), dtype=np.float32)
         # Only B has a callable true-label reader; read and score bounded batches.
         for start, prediction in context.predictor.batches(pool):
             ids = pool.ids[start:start + len(prediction)]
             truth = context.label_reader(ids)['data']
             target = context.predictor.normalization.targets(truth)
-            scores[start:start + len(prediction)] = torch.linalg.vector_norm((prediction - target).flatten(1), dim=1).numpy()
+            if criterion is not None:
+                batch_scores = criterion.per_sample(prediction, target).detach().cpu().numpy()
+            else:
+                batch_scores = torch.linalg.vector_norm((prediction - target).flatten(1), dim=1).numpy()
+            scores[start:start + len(prediction)] = batch_scores
         indices = np.argsort(-scores, kind='stable')[:budget]
-        diagnostics['score'] = 'HGGS true prediction residual, normalized trajectory regression adaptation'
+        metric_name = type(criterion).__name__ if criterion is not None else 'L2 norm'
+        diagnostics['score'] = f'HGGS true prediction residual ({metric_name}), normalized trajectory regression adaptation'
     elif name == 'true_pattern_random':
         if context.label_reader is None:
             raise PermissionError('True-Pattern stratification belongs to labelled track B')

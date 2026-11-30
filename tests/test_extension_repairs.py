@@ -102,7 +102,8 @@ def test_eracs_default_threshold_executes_both_real_snr_branches(tmp_path,monkey
     inputs=PoolInputs(np.arange(10,14),np.ones((4,3)),np.ones((4,2)))
     snapshots=[]
     oracle=SimpleNamespace(store=SimpleNamespace(snapshot=lambda *args,**kwargs:snapshots.append(kwargs)))
-    config=DynamicConfig(epochs=3,warmup=0,bootstrap_epochs=0,acquisition_epochs=1,check_every=1,omp_group_size=1)
+    config=DynamicConfig(epochs=3,warmup=0,bootstrap_epochs=0,acquisition_epochs=1,check_every=1,
+                         omp_group_size=1,eracs_trigger_mode='paper_snr')
     callback=DynamicSelection(inputs,oracle,[10],2,'eracs_regression',config,42,tmp_path,'cpu',8)
     class Resident:
         rows=[10,11];weights=np.ones(2)
@@ -121,3 +122,46 @@ def test_eracs_default_threshold_executes_both_real_snr_branches(tmp_path,monkey
     assert summary['omp_mechanism_exercised'] is triggered
     assert len(snapshots)==int(triggered)
     assert len(set(callback.dataset.rows))==2 and np.isfinite(callback.dataset.weights).all()
+
+
+def test_eracs_official_cv_warmup_threshold_and_consecutive_trigger(tmp_path,monkeypatch):
+    from budding_yeast_v2.utils.sampling.dynamic.callback import DynamicConfig,DynamicSelection
+    monkeypatch.setenv('SAMPLING_RESOURCE_DIR',str(tmp_path/'locks'))
+    monkeypatch.setenv('SAMPLING_IO_ADMISSION','warn')
+    monkeypatch.setenv('SAMPLING_MEMORY_PRESSURE_POLICY','available')
+    inputs=PoolInputs(np.arange(10,14),np.ones((4,3)),np.ones((4,2)))
+    snapshots=[]
+    oracle=SimpleNamespace(store=SimpleNamespace(snapshot=lambda *args,**kwargs:snapshots.append(kwargs)))
+    config=DynamicConfig(epochs=10,warmup=0,bootstrap_epochs=0,acquisition_epochs=5,omp_group_size=1,
+                         eracs_trigger_mode='official_cv',eracs_check_every=1,
+                         eracs_initial_select_epoch=2,eracs_cv_warmup_end=3,eracs_cv_consecutive=2)
+    assert DynamicConfig(epochs=300).eracs_schedule()==(20,120)
+    assert DynamicConfig(epochs=200).eracs_schedule()==(13,80)
+    callback=DynamicSelection(inputs,oracle,[10],2,'eracs_regression',config,42,tmp_path,'cpu',8)
+    class Resident:
+        rows=[10,11];weights=np.ones(2)
+        def set_rows(self,rows,weights):self.rows=list(rows);self.weights=weights
+    callback.dataset=Resident()
+    full=np.array([[1.,0.],[-1.,0.],[0.,1.],[.5,1.]])
+    low_cv=np.array([[1.,1.],[1.01,1.01]])
+    high_cv=np.array([[1.,0.],[-1.,0.]])
+    by_epoch={2:low_cv,3:low_cv,4:high_cv,5:low_cv,6:high_cv,7:high_cv}
+    current_ep=[0]
+    def gradients(model,rows):
+        if len(rows)==4:return full
+        return by_epoch[current_ep[0]]
+    callback.gradients=gradients
+    for ep in range(1,8):
+        current_ep[0]=ep
+        callback.on_train_epoch_start(SimpleNamespace(current_epoch=ep),None)
+    # Epoch 1 skipped (<2); Epoch 2 initial OMP; Epoch 3 locks threshold;
+    # Epoch 4 high (count=1); Epoch 5 low resets (count=0); Epoch 6 high (count=1); Epoch 7 high (count=2 -> triggers OMP).
+    by_ev={e['epoch']:e for e in callback.events}
+    assert 1 not in by_ev
+    assert by_ev[2]['reason']=='initial_omp' and by_ev[2]['trigger'] is True
+    assert by_ev[3]['trigger'] is False and by_ev[3]['threshold'] is not None
+    assert by_ev[4]['trigger'] is False and by_ev[4]['cv_count']==1
+    assert by_ev[5]['trigger'] is False and by_ev[5]['cv_count']==0
+    assert by_ev[6]['trigger'] is False and by_ev[6]['cv_count']==1
+    assert by_ev[7]['reason']=='cv_exceeded' and by_ev[7]['trigger'] is True and by_ev[7]['cv_count']==0
+    assert callback.selection_summary()['actual_reselections']==2 and len(snapshots)==2

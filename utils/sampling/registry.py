@@ -185,7 +185,7 @@ METHODS = {m.name: m for m in [
     Method('hggs', track='C', status='workflow_required',
            note='Use generate --method hggs_projected for GF + legal projected MGS trajectory adaptation'),
     Method('ogas', track='C', status='workflow_required',
-           note='Use generate --method ogas_async_projected or ogas_round_projected; not native Melissa reproduction'),
+           note='Use generate --method ogas_async_projected (official v2 online streaming + rate limiter + final cold-start retrain)'),
 ]}
 
 

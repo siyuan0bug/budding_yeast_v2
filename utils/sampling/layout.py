@@ -25,6 +25,7 @@ def method_name(method,kind='run',legacy=False):
     name=ALIASES.get(method,method)
     if method in ('ours_dynamics_transport','ours_intervention_closure','ours_mechanism_witness'):
         name+= '_generate' if kind=='generate' else '_pool'
+    if kind=='continual':name+='_continual'
     if legacy and method=='hggs_projected':name+='_legacy'
     return name
 

@@ -8,7 +8,7 @@ import numpy as np
 from sklearn.utils.extmath import randomized_svd
 
 from ..contracts import SamplingResult
-from .regression import gradient_bank
+from .regression import gradient_bank, resolve_criterion
 
 
 def sensitivity_scores(embedding,rank=32,gamma=5.,lam=1.,xi=1e-6,seed=42):
@@ -27,15 +27,16 @@ def sensitivity_scores(embedding,rank=32,gamma=5.,lam=1.,xi=1e-6,seed=42):
 
 
 def select(context,budget,name='low_rank'):
-    eps=float(getattr(context.predictor.members[0].criterion,'eps',.01))
+    criterion=resolve_criterion(context.predictor)
     gradients=gradient_bank(context.predictor,context.pool,context.label_reader,
-                            dimension=context.sketch_dim,eps=eps)
+                            dimension=context.sketch_dim,criterion=criterion)
     scores,diagnostics=sensitivity_scores(gradients,seed=context.seed)
     probability=scores/scores.sum() if scores.sum()>0 else np.full(len(scores),1/len(scores))
     draws=np.random.default_rng(context.seed).choice(len(scores),budget,replace=True,p=probability)
     indices,multiplicity=np.unique(draws,return_counts=True)
     weights=len(indices)*multiplicity/(budget*len(scores)*probability[indices])
-    diagnostics.update(source='Cohen-Addad2026 Algorithm2',representation='sketched FNO output-head Relative-L2 gradients',
+    loss_name='RelativeL2' if criterion is None else type(criterion).__name__
+    diagnostics.update(source='Cohen-Addad2026 Algorithm2',representation=f'sketched FNO output-head {loss_name} gradients',
         selection_loss='gradient energy ell(v)=squared norm; not surrogate training loss',
         task_adaptation=True,draw_slots=int(budget),draw_ids=context.pool.ids[draws].tolist(),
         unique_draw_inputs=len(indices),multiplicity=multiplicity.tolist(),replacement=True,

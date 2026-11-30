@@ -1,11 +1,25 @@
-"""ERACS Algorithm1 SNR-triggered weighted OMP, trajectory-gradient adapter.
+"""ERACS official CV-triggered weighted OMP (NeurIPS 2025), trajectory-gradient adapter.
 
-SNR uses covariance *spectral norm* as in the appendix. The trigger is <tau,
-matching Algorithm1 and the theory (the experimental 'exceeds' sentence differs).
-Batch-OMP grouping is explicit; original sample gradients can be used with size1.
+Official code (gradmatchstrategy.py method='snr' + adaptivedataloader.py) tracks
+mean per-dimension gradient CV = mean(std(g, ddof=0) / (mean(|g|) + 1e-8)) with
+dynamic warmup threshold mean + std and consecutive exceedance trigger, and runs
+CORDS positive-weight OMP using unnormalized inner product scores = means @ residual.
+Paper Algorithm 1 spectral-covariance SNR is retained as gradient_snr().
 """
 import numpy as np
 from scipy.optimize import nnls
+
+
+def gradient_cv(gradients,weights=None,eps=1e-8):
+    """Official ERACS code metric (gradmatchstrategy.py method='snr'): mean per-dim CV."""
+    g=np.asarray(gradients,dtype=np.float64)
+    if g.ndim!=2 or not len(g) or not np.isfinite(g).all():raise ValueError('Invalid CV gradients')
+    if weights is not None:g=g*np.asarray(weights)[:,None]
+    grad_std=np.std(g,axis=0,ddof=0)
+    grad_mean_abs=np.mean(np.abs(g),axis=0)
+    value=float(np.mean(grad_std/(grad_mean_abs+eps)))
+    if not np.isfinite(value):raise FloatingPointError('Nonfinite gradient CV')
+    return value
 
 
 def gradient_snr(gradients,weights=None,eps=1e-12):
@@ -29,8 +43,8 @@ def weighted_omp(gradients,budget,*,group_size=100,seed=42,tolerance=1e-8,ridge=
     selected=[];blocks=[];available=np.ones(len(groups),bool);residual=target.copy();count=0
     stationary_fill=0
     while count<budget:
-        norm=np.linalg.norm(means,axis=1)
-        scores=(means@residual)/np.maximum(norm,1e-30);scores[~available]=-np.inf
+        # Official ERACS / CORDS positive=True OMP: unnormalized inner product argmax.
+        scores=means@residual;scores[~available]=-np.inf
         index=int(np.argmax(scores));available[index]=False
         if np.linalg.norm(residual)<=tolerance:stationary_fill+=1
         rows=groups[index][:budget-count];blocks.append(rows);selected.append(g[rows].mean(0));count+=len(rows)

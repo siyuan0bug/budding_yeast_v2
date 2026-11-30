@@ -25,7 +25,7 @@ class ALConfig:
     mass_weight: float = 0.5
     novelty_weight: float = 0.6
     family_weight: float = 0.2
-    ensemble_uncertainty_mode: str = 'loss_mse'
+    ensemble_uncertainty_mode: str = 'adapt_loss'
     power_beta: float = 1.0
     bait_sketch_dim: int = 512
 

@@ -270,8 +270,8 @@ def main():
                         help="兼容旧配置；当前 al4pde_uncertainty 使用 ensemble 方差")
     parser.add_argument('--al_ensemble_size', type=int, default=2,
                         help='Uncertainty 选样使用的独立训练成员数，默认 2；最后一轮仅训练主模型')
-    parser.add_argument('--al_ensemble_uncertainty', choices=('loss_mse', 'sample_variance'),
-                        default='loss_mse', help='官方默认 MSE disagreement；或原始无偏 ensemble 方差')
+    parser.add_argument('--al_ensemble_uncertainty', choices=('adapt_loss', 'loss_mse', 'sample_variance'),
+                        default='adapt_loss', help='AL4PDE adapt_unc_to_loss（跟随训练 loss，如 SafeRelativeL2Loss）；或固定 MSE / 无偏方差')
     parser.add_argument('--al_power_beta', type=float, default=1.0,
                         help='官方 Power 的不确定性幂指数，默认 1；必须有限且为正')
     parser.add_argument('--al_trajectory_sketch_dim', '--al_bait_sketch_dim',

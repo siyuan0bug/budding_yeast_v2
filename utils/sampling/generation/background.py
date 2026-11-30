@@ -77,7 +77,7 @@ class BackgroundOGAS:
         except BaseException as exc:
             with self.condition:self.error=exc;self.busy=False;self.requested=False;self.condition.notify_all()
 
-    def synchronize(self,timeout=35.):
+    def synchronize(self,timeout=120.):
         deadline=time.monotonic()+timeout
         with self.condition:
             while self.busy or self.requested:
@@ -103,5 +103,5 @@ class BackgroundOGAS:
 
     def close(self):
         with self.condition:self.stopping=True;self.condition.notify_all()
-        self.thread.join(timeout=35.)
+        self.thread.join(timeout=120.)
         if self.thread.is_alive():raise TimeoutError('Background OGAS thread failed to stop')

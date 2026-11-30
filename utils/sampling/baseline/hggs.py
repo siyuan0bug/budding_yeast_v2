@@ -11,22 +11,46 @@ from sklearn.neighbors import NearestNeighbors
 
 @dataclass(frozen=True)
 class HGGSConfig:
-    coarse_multiplier: int = 2
-    boundary_fraction: float = .4  # 20% of coarse bank; retained GF total is 50%.
+    gf_fraction: float = .5  # Official HGGS: GF retains 50% of final budget (5k of 10k), MGS generates 50%.
+    coarse_multiplier: int = 2  # Coarse pool size = coarse_multiplier * gf_count (= 10k for 10k target).
+    boundary_fraction: float = .4  # 40% of GF = 20% of coarse bank (2k); GF-2 global residual = 30% of coarse (3k).
     neighbors: int = 5
     output_sketch: int = 64
     crossover_fraction: float = .6
     mixture: bool = True
     global_steps: int = 5
+    mgs_cycles: int = 10  # Aligned with TaskConfig default iter_count=10 & OGAS SBAL 10 rounds (10 x 500 = 5,000 MGS).
+    gradient_metric: str = 'l2_ratio'  # Official dataloader.py: ||dy||_2 / ||dx||_2 ('squared_ratio' for paper Eq.4).
+    gf_stage_epochs: int | None = None
+    gf_total_epochs: int | None = None  # Default None -> 0.6 * cfg.epochs[-1] (= 120 for 200-epoch protocol).
+    mgs_total_epochs: int | None = None  # Default None -> cfg.epochs[-1] (= 200, aligned with OGAS/PEAKS/ERACS).
+    mgs_acquisition_fraction: float = .6  # 120 acquisition (10 x 12) + 80 final-cohort finish = 200 epochs.
+    lr_schedule: str = 'wsd'  # Unified continual protocol: Warmup -> Stable (120 ep) -> Cosine Decay (80 ep).
+    fixed_steps_per_epoch: bool = True  # Fixed steps/epoch = ceil(final_budget / batch_size) (15,800 total steps).
+    retrain_final: bool = False  # Optional clean cold-start cfg.epochs[-1] retrain on the final collected cohort.
 
     def validate(self):
-        if min(self.coarse_multiplier,self.neighbors,self.output_sketch,self.global_steps)<1:raise ValueError('Invalid HGGS dimensions')
-        if not 0<self.boundary_fraction<1 or not 0<self.crossover_fraction<1:raise ValueError('Invalid HGGS proportions')
+        if min(self.coarse_multiplier,self.neighbors,self.output_sketch,self.global_steps,self.mgs_cycles)<1:
+            raise ValueError('Invalid HGGS dimensions')
+        if (not 0<self.gf_fraction<1 or not 0<self.boundary_fraction<1
+                or not 0<self.crossover_fraction<1 or not 0<self.mgs_acquisition_fraction<1):
+            raise ValueError('Invalid HGGS proportions')
+        if self.gradient_metric not in ('l2_ratio','squared_ratio'):
+            raise ValueError('Invalid HGGS gradient metric')
+        if self.lr_schedule not in ('wsd','cosine'):
+            raise ValueError('Invalid HGGS lr_schedule')
+        if self.gf_stage_epochs is not None and self.gf_stage_epochs<1:
+            raise ValueError('Invalid HGGS GF stage epochs')
+        if self.gf_total_epochs is not None and self.gf_total_epochs<1:
+            raise ValueError('Invalid HGGS GF total epochs')
+        if self.mgs_total_epochs is not None and self.mgs_total_epochs<2:
+            raise ValueError('Invalid HGGS MGS total epochs')
         return self
 
 
-def gradient_degree(inputs,outputs,neighbors=8):
+def gradient_degree(inputs,outputs,neighbors=5,*,metric='l2_ratio'):
     x=np.asarray(inputs,dtype=np.float64);y=np.asarray(outputs,dtype=np.float64)
+    if metric not in ('l2_ratio','squared_ratio'):raise ValueError('Invalid HGGS gradient metric')
     if x.ndim!=2 or y.ndim!=2 or len(x)!=len(y) or len(x)<2 or not np.isfinite(x).all() or not np.isfinite(y).all():
         raise ValueError('Invalid HGGS GF domain')
     nearest=NearestNeighbors(n_neighbors=min(neighbors+1,len(x))).fit(x)
@@ -38,7 +62,11 @@ def gradient_degree(inputs,outputs,neighbors=8):
             i=start+local;row=row[row!=i][:neighbors]
             distance=np.sum((x[row]-x[i])**2,axis=1)
             if (distance<=1e-24).any():raise ValueError('Duplicate HGGS input embeddings')
-            scores[i]=np.mean(np.sum((y[row]-y[i])**2,axis=1)/distance)
+            y_dist_sq=np.sum((y[row]-y[i])**2,axis=1)
+            if metric=='l2_ratio':
+                scores[i]=np.mean(np.sqrt(y_dist_sq)/np.sqrt(distance))
+            else:
+                scores[i]=np.mean(y_dist_sq/distance)
     if not np.isfinite(scores).all():raise FloatingPointError('Nonfinite HGGS gradient degree')
     return scores
 

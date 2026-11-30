@@ -158,12 +158,21 @@ def _compute_ensemble_uncertainty(self, device, pool_indices, batch_size=128):
                 outputs = torch.stack([m.forward_ic_time(x, p) for m in members])
                 if not torch.isfinite(outputs).all():
                     raise ValueError('Nonfinite ensemble prediction; cannot rank uncertainty')
-                if self.ensemble_uncertainty_mode == 'loss_mse':
+                if self.ensemble_uncertainty_mode == 'adapt_loss':
+                    mean_trajectory = outputs.mean(dim=0)
+                    criterion = getattr(members[0], 'criterion', None)
+                    if criterion is not None and callable(getattr(criterion, 'per_sample', None)):
+                        scores.append(torch.stack([criterion.per_sample(out, mean_trajectory) for out in outputs]).mean(dim=0).cpu())
+                    else:
+                        uncertainty = torch.stack([(out - mean_trajectory) ** 2 for out in outputs]).mean(dim=0)
+                        scores.append(uncertainty.reshape(len(indices), -1).mean(1).cpu())
+                elif self.ensemble_uncertainty_mode == 'loss_mse':
                     mean_trajectory = outputs.mean(dim=0)
                     uncertainty = torch.stack([(out - mean_trajectory) ** 2 for out in outputs]).mean(dim=0)
+                    scores.append(uncertainty.reshape(len(indices), -1).mean(1).cpu())
                 else:
                     uncertainty = outputs.var(dim=0)
-                scores.append(uncertainty.reshape(len(indices), -1).mean(1).cpu())
+                    scores.append(uncertainty.reshape(len(indices), -1).mean(1).cpu())
                 progress.update(min(start+batch_size,len(pool_indices)))
     finally:
         for member, training, original_device in zip(members, original_modes, original_devices):

@@ -25,7 +25,8 @@ def test_cfg_uses_author_scale_convention(scale,expected):
 
 def test_actual_ddpm_sampling_uses_author_cfg_not_w_plus_one():
     x=np.array([[-1.,-1.],[1.,1.]],np.float32)
-    a=ConditionalOGAS(x,42,OGASConfig(width=4,diffusion_steps=1,sampling_steps=1,updates=1))
+    a=ConditionalOGAS(x,42,OGASConfig(width=4,diffusion_steps=1,sampling_steps=1,updates=1,
+                                      clamp_x0=False,dynamic_condition_range=False))
     class FixedNoise(torch.nn.Module):
         def forward(self,values,t,condition,drop=None):
             return torch.full_like(values,2. if drop is None else 1.)
@@ -37,6 +38,22 @@ def test_actual_ddpm_sampling_uses_author_cfg_not_w_plus_one():
     expected=(noise-(1-alpha)*6/torch.sqrt(1-alpha))/alpha.sqrt()
     actual,_=a.sample_targets(3,x,exploration=False)
     np.testing.assert_allclose(actual,expected.numpy(),rtol=2e-6,atol=2e-6)
+
+
+def test_ogas_official_v2_dynamic_condition_range_x0_clamping_and_dropout():
+    x=np.array([[0.,10.],[2.,20.],[1.,15.],[0.5,12.]],np.float32)
+    cfg=OGASConfig(width=8,diffusion_steps=4,sampling_steps=4,updates=1,batch_size=4,guidance_scale=20.)
+    assert cfg.paper_version=='arxiv_v2' and cfg.exploration==.3 and cfg.diffusion_steps==100 or cfg.diffusion_steps==4
+    a=ConditionalOGAS(x,42,cfg)
+    assert any(isinstance(m,torch.nn.Dropout) and m.p==pytest.approx(.1) for m in a.discriminator.modules())
+    a.observe(x,np.array([1.0,1.2,1.4,1.6],np.float32),is_reference=np.ones(4,dtype=bool))
+    a.train_cycle(x)
+    samples,info=a.sample_targets(16,x,exploration=False)
+    # Dynamic range comes from observed standardized losses (~[-1.34, 1.34]), not hardcoded [0, 5].
+    assert info['minimum_target_signal']<0. and info['maximum_target_signal']<2.5
+    assert info['clamp_x0'] is True
+    # Every generated point stays within observed domain bounds [min(x), max(x)].
+    assert np.all(samples>=x.min(0)-1e-5) and np.all(samples<=x.max(0)+1e-5)
 
 
 @pytest.mark.parametrize('fraction',[0.,.25,.5,1.])

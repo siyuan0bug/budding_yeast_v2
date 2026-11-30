@@ -34,7 +34,7 @@ class ActiveLearningEngine(pl.Callback):
                  # ====== al4pde_novelty 策略专属参数 ======
                  novelty_weight=0.6,
                  family_weight=0.2,
-                 ensemble_uncertainty_mode='loss_mse', power_beta=1.0, bait_sketch_dim=512):
+                 ensemble_uncertainty_mode='adapt_loss', power_beta=1.0, bait_sketch_dim=512):
         """Online simulation AL strategies driven by train.py's outer loop.
 
         Historical precomputed-trajectory pool strategies are archived in
@@ -69,7 +69,7 @@ class ActiveLearningEngine(pl.Callback):
         self.random_seed = random_seed
 
         # Parameter candidate pool, initialized by al4pde_setup.
-        if ensemble_uncertainty_mode not in ('loss_mse', 'sample_variance'):
+        if ensemble_uncertainty_mode not in ('adapt_loss', 'loss_mse', 'sample_variance'):
             raise ValueError('Unknown ensemble uncertainty mode')
         if not np.isfinite(power_beta) or power_beta <= 0:
             raise ValueError('power_beta must be finite and positive')

@@ -73,13 +73,20 @@ def _json_safe(value):
 
 
 def training_costs(directory):
-    """Count primary, auxiliary and native pilot training separately, including resumes."""
+    """Count primary, auxiliary, pilot and cold-start retrain training separately, including resumes."""
     totals = {role: dict(models=0, optimizer_steps=0, seconds=0.)
-              for role in ('primary', 'auxiliary', 'pilot')}
+              for role in ('primary', 'auxiliary', 'pilot', 'retrain')}
     for path in directory.rglob('training.json'):
         row = json.loads(path.read_text())
-        role = 'pilot' if any(part=='pilot' or part.endswith('_pilot') for part in path.relative_to(directory).parts) else (
-            'auxiliary' if int(row.get('member', 0)) else 'primary')
+        parts = path.relative_to(directory).parts
+        if any(part == 'retrain' or part == 'retrain_primary' for part in parts):
+            role = 'retrain'
+        elif any(part == 'pilot' or part.endswith('_pilot') for part in parts):
+            role = 'pilot'
+        elif int(row.get('member', 0)):
+            role = 'auxiliary'
+        else:
+            role = 'primary'
         totals[role]['models'] += 1
         totals[role]['optimizer_steps'] += int(row['optimizer_steps'])
         totals[role]['seconds'] += float(row['seconds'])

@@ -144,3 +144,42 @@ def test_two_members_really_train_save_and_restore_random_streams(tmp_path):
     assert env_state=={k:os.environ.get(k) for k in env_state}
     checkpoint=torch.load(records[1]['checkpoint'],map_location='cpu',weights_only=False)
     for key,value in members[1].state_dict().items():torch.testing.assert_close(value,checkpoint['state_dict'][key])
+
+
+def test_adapt_loss_uses_safe_relative_l2_criterion_for_online_and_offline():
+    from budding_yeast_v2.data.normalization import NormalizationStats
+    from budding_yeast_v2.utils.evaluation.checkpoints import Predictor
+    from budding_yeast_v2.utils.sampling.contracts import PoolInputs, QueriedTraining, SamplingContext
+    from budding_yeast_v2.utils.sampling.registry import select
+    from budding_yeast_v2.utils.training.losses import SafeRelativeL2Loss
+
+    criterion = SafeRelativeL2Loss(seq_len=8)
+    members = [Member(1., 0.), Member(3., 1.), Member(2., -0.5)]
+    for m in members:
+        m.criterion = criterion
+    cb = callback(members, mode='adapt_loss')
+    online_scores = cb._compute_ensemble_uncertainty('cpu', np.arange(4), batch_size=2)
+
+    x_dummy = torch.ones(4, 39, 2, 8)
+    outputs = torch.stack([m.forward_ic_time(x_dummy, cb._pool_P) for m in members])
+    mean_pred = outputs.mean(dim=0)
+    expected = torch.stack([criterion.per_sample(out, mean_pred) for out in outputs]).mean(dim=0)
+    torch.testing.assert_close(online_scores, expected)
+
+    rng = np.random.default_rng(0)
+    params = rng.uniform(0.1, 2.0, size=(6, 141)).astype(np.float32)
+    traj = rng.uniform(0.0, 2.0, size=(6, 39, 8)).astype(np.float32)
+    norm = NormalizationStats.fit(params, traj)
+    predictor = Predictor(members, norm, steps=8, device='cpu', batch_size=2)
+    pool = PoolInputs(np.arange(6), params, traj[:, :, 0])
+    offline_scores = predictor.uncertainty(pool)
+    _, batch_outputs = next(predictor.batches(pool, ensemble=True))
+    mean_b = batch_outputs.mean(0)
+    expected_b = torch.stack([criterion.per_sample(p, mean_b) for p in batch_outputs]).mean(0).numpy()
+    np.testing.assert_allclose(offline_scores[:2], expected_b, rtol=1e-5, atol=1e-6)
+
+    train = QueriedTraining(PoolInputs(np.arange(2), params[:2], traj[:2, :, 0]), traj[:2])
+    ctx = SamplingContext(pool, train, predictor, seed=42, device='cpu')
+    res = select('topk', ctx, 3)
+    assert res.diagnostics['uncertainty'] == 'mean SafeRelativeL2Loss disagreement'
+    np.testing.assert_array_equal(res.ids, np.argsort(-offline_scores)[:3])

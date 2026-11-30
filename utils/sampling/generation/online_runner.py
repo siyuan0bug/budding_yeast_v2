@@ -35,8 +35,12 @@ from .storage import GeneratedTrainingStore
 
 def _online_artifacts(directory):
     patterns=('data/chunks/*.npz','data/training_source_*.json','data/training_source_*.npz',
-        'stream/*','stream/eval/*.json','stream/eval/*.csv','_state/online_final.pt',
-        '_state/primary/last_weights.ckpt','_state/primary/training.json','eval/*.json','eval/*.csv',
+        'stream/*','stream/eval/*.json','stream/eval/*.csv',
+        'retrain/*','retrain/eval/*.json','retrain/eval/*.csv',
+        '_state/online_final.pt',
+        '_state/primary/last_weights.ckpt','_state/primary/training.json',
+        '_state/retrain_primary/last_weights.ckpt','_state/retrain_primary/training.json',
+        'eval/*.json','eval/*.csv',
         '_state/ode_attempts.jsonl','_state/generator.jsonl','_state/acquisition.jsonl','performance.csv')
     return {str(p.relative_to(directory)):file_sha256(p) for pattern in patterns
             for p in sorted(directory.glob(pattern)) if p.is_file()}
@@ -45,22 +49,20 @@ def _online_artifacts(directory):
 def run_online_generation(protocol,pool,method,output,*,device='cpu',workers=4,bank_size=512,
                           lhs_config=None,ogas_config=None,online_config=None,
                           plots=False,wandb_enabled=False,diagnostic_only=False):
+    from budding_yeast_v2.utils.training.losses import LOSS_REGISTRY
     online=OnlineConfig(**(online_config or {})).validate()
-    # Latest v2 Table1 numerical recipe; width128 is an explicit CPU/resource
-    # adaptation from the paper's width1024. The older round entry keeps v1.
-    ogas_defaults=dict(paper_version='arxiv_v2',diffusion_steps=100,sampling_steps=100,
-                       learning_rate=2e-4,exploration=.3)
+    ogas_defaults=asdict(OGASConfig())
     ogas_defaults.update(ogas_config or {});ogas=OGASConfig(**ogas_defaults).validate()
     if method not in ONLINE_METHODS or min(workers,bank_size)<1:raise ValueError('Invalid online generation arguments')
     root=Path(protocol).resolve();root=root if root.is_dir() else root.parent
     definition=json.loads((root/'protocol.json').read_text());cfg=BenchmarkConfig(**definition['config']).validate()
-    if cfg.model!='fno' or cfg.loss not in ('rel_l2','rel_l2_safe') or cfg.validation_metric!='normalized_loss':
-        raise ValueError('Online adapter requires FNO/rel_l2(or rel_l2_safe) with normalized validation best')
+    if cfg.model!='fno' or cfg.loss not in LOSS_REGISTRY or cfg.validation_metric!='normalized_loss':
+        raise ValueError('Online adapter requires FNO with a registered training loss and normalized validation best')
     if pool not in definition['pools']:raise ValueError('Unknown source pool')
     if pool=='lhs' and lhs_config is None:raise ValueError('LHS generation requires its frozen specification')
     if bank_size<workers:raise ValueError('Bank must cover all solver workers')
     if cfg.budgets[-1]<=cfg.budgets[0]:raise ValueError('Online generation requires a nonempty new-label budget')
-    settings=dict(workflow='ogas_async_legal_domain_v1',protocol=definition['fingerprint'],pool=pool,
+    settings=dict(workflow='ogas_async_legal_domain_v3',protocol=definition['fingerprint'],pool=pool,
         method=method,seed=cfg.seed,training=asdict(cfg),online=asdict(online),ogas=asdict(ogas),
         bank_size=bank_size,workers=workers,max_inflight=workers,
         lhs_config_sha256=None if lhs_config is None else file_sha256(lhs_config),
@@ -123,7 +125,8 @@ def run_online_generation(protocol,pool,method,output,*,device='cpu',workers=4,b
                             identity=dict(workflow=settings['workflow'],configuration=fingerprint(settings)),
                             state_dir=directory/'_state/primary',plot_context=context,
                             monitoring=cohorts.monitoring,wandb_run=wandb_run,
-                            extra_callbacks=(callback,),data_adapter=callback.adapt_data)
+                            extra_callbacks=(callback,),data_adapter=callback.adapt_data,
+                            lr_schedule=online.lr_schedule,stable_epochs=online.generation_epochs)
                     # Completed training can be reused after interruption before
                     # evaluation; sampler/replay recovery is separate from weights.
                     final=directory/'_state/online_final.pt'
@@ -146,6 +149,36 @@ def run_online_generation(protocol,pool,method,output,*,device='cpu',workers=4,b
             if wandb_run is not None:
                 wandb_run.log({f'evaluation/{k}/sample_channel_rel_l2_physical':v['sample_channel_rel_l2']
                                for k,v in metrics.items()})
+            retrain_metrics=None
+            if online.retrain_final:
+                model.cpu()
+                if str(device).startswith('cuda'):torch.cuda.empty_cache()
+                retrain_dir=directory/'retrain';retrain_dir.mkdir(exist_ok=True)
+                full_training=QueriedTraining(
+                    PoolInputs(np.arange(store.count),store.array('params')[:store.count],
+                               store.array('y_init')[:store.count]),
+                    store.array('data')[:store.count])
+                retrain_epochs=int(cfg.epochs[-1])
+                retrain_warmup=min(int(cfg.warmup[-1]),max(0,retrain_epochs-1))
+                retrain_cfg=replace(cfg,budgets=(store.count,),epochs=(retrain_epochs,),warmup=(retrain_warmup,))
+                retrain_context=dict(model=cfg.model,loss=cfg.loss,pool=pool,method=f'{method}_retrain',
+                                     training_rows=store.count,seed=cfg.seed,warmup=retrain_warmup)
+                with log_stage('online collected-set standard cold-start retrain',method=method,
+                               samples=store.count,epochs=retrain_epochs):
+                    rmodel,rnorm,_=fit_round(retrain_cfg,0,full_training,cohorts.validation,retrain_dir,
+                        child_seed(cfg.seed,'retrain',0,0),device=device,dataset_path=stream/'dataset.json',
+                        identity=dict(workflow=settings['workflow'],role='cold_start_final_retrain',
+                                      configuration=fingerprint(settings)),
+                        state_dir=directory/'_state/retrain_primary',plot_context=retrain_context,
+                        monitoring=cohorts.monitoring,wandb_run=wandb_run)
+                rpredictor=Predictor([rmodel],rnorm,store.initial['data'].shape[-1],device,cfg.prediction_batch_size)
+                with log_stage('online collected-set cold-start evaluation',samples=store.count):
+                    retrain_metrics=cohorts.evaluate(rpredictor,retrain_dir/'eval',0,store.count,plots=plots,
+                        context={k:v for k,v in retrain_context.items() if k not in ('warmup','loss')})
+                rmodel.cpu()
+                if wandb_run is not None:
+                    wandb_run.log({f'evaluation_retrain/{k}/sample_channel_rel_l2_physical':v['sample_channel_rel_l2']
+                                   for k,v in retrain_metrics.items()})
             selected=callback.best_exposure
             if selected is None:raise RuntimeError('Missing best model training exposure record')
             report=dict(status='complete',accepted=store.count,shared_initial_labels=len(initial.ids),
@@ -153,6 +186,9 @@ def run_online_generation(protocol,pool,method,output,*,device='cpu',workers=4,b
                 training_exposure='dynamic',normalization='initial_train_frozen',
                 unique_training_inputs=len(callback.replay.exposure),training_draws=sum(callback.replay.exposure.values()),
                 optimizer_steps=callback.steps,optimizer_steps_with_pending_queries=callback.optimizer_steps_with_pending_queries,
+                rate_limit_enabled=online.rate_limit,rate_limit_waits=callback.rate_limit_waits,
+                retrain_final=online.retrain_final,retrain_epochs=int(cfg.epochs[-1]) if online.retrain_final else None,
+                stream_metrics=metrics,retrain_metrics=retrain_metrics,
                 best_checkpoint_exposure=selected,accepted_by_epoch=callback.accepted_by_epoch,
                 seconds=time.monotonic()-started,proposal_counts=dict(domain.counts),sources_unchanged=True,
                 asynchronous_solver_training=True,generator_execution='bounded asynchronous CPU thread',

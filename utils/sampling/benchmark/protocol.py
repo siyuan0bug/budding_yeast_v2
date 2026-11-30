@@ -25,7 +25,7 @@ class BenchmarkConfig:
     lr: float = 5e-4
     min_lr: float = 1e-5
     weight_decay: float = 1e-4
-    loss: str = 'rel_l2'
+    loss: str = 'rel_l2_safe'
     relative_l2_eps: float = 0.01
     sketch_dim: int = 512
     prediction_batch_size: int = 128

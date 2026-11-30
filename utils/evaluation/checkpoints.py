@@ -151,13 +151,25 @@ class Predictor:
                     predictions.append(value.cpu())
             yield start, torch.stack(predictions) if ensemble else predictions[0]
 
-    def uncertainty(self, inputs):
+    def uncertainty_criterion(self):
+        criterion = getattr(self.members[0], 'criterion', None)
+        if criterion is not None and callable(getattr(criterion, 'per_sample', None)):
+            return criterion
+        return None
+
+    def uncertainty(self, inputs, *, adapt_to_loss=True):
         if len(self.members) < 2:
             raise ValueError('Uncertainty selection requires independently trained members')
+        criterion = self.uncertainty_criterion() if adapt_to_loss else None
         scores = np.empty(len(inputs.ids), dtype=np.float32)
         for start, predictions in self.batches(inputs, ensemble=True):
-            # AL4PDE MSE disagreement around the ensemble mean.
-            value = (predictions - predictions.mean(0, keepdim=True)).square().mean((0, 2, 3))
+            mean_pred = predictions.mean(0)
+            if criterion is not None:
+                # AL4PDE adapt_unc_to_loss=True: mean over members of loss(pred_m, mean_pred).
+                value = torch.stack([criterion.per_sample(pred, mean_pred) for pred in predictions]).mean(0)
+            else:
+                # Fallback MSE disagreement around the ensemble mean.
+                value = (predictions - mean_pred.unsqueeze(0)).square().mean((0, 2, 3))
             scores[start:start + len(value)] = value.numpy()
         if not np.isfinite(scores).all():
             raise ValueError('Nonfinite uncertainty scores')

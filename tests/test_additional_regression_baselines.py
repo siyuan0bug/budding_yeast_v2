@@ -3,15 +3,16 @@ from copy import deepcopy
 from dataclasses import replace
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 import numpy as np
 import pytest
 import torch
 
-from budding_yeast_v2.utils.sampling.baseline.regression import relative_head_gradients
+from budding_yeast_v2.utils.sampling.baseline.regression import criterion_head_gradients,relative_head_gradients
 from budding_yeast_v2.utils.sampling.baseline.low_rank import sensitivity_scores
 from budding_yeast_v2.utils.sampling.baseline.peaks import PEAKSStream
-from budding_yeast_v2.utils.sampling.baseline.eracs import gradient_snr,weighted_omp
+from budding_yeast_v2.utils.sampling.baseline.eracs import gradient_cv,gradient_snr,weighted_omp
 from budding_yeast_v2.utils.sampling.baseline.hggs import gradient_degree,MultigridGenetic,HGGSConfig
 from budding_yeast_v2.utils.sampling.benchmark.protocol import prepare_protocol
 from budding_yeast_v2.utils.sampling.benchmark.runner import run_experiment
@@ -53,6 +54,69 @@ def test_exact_output_head_derivative_matches_actual_uncapped_relative_loss():
     assert (before-after)/eta==pytest.approx(score,rel=1e-5)
 
 
+def test_criterion_head_gradients_and_baselines_adapt_to_any_training_loss():
+    from budding_yeast_v2.utils.training.losses import (
+        HybridMSERelLoss, MSEOnlyLoss, RelativeL2Loss, SafeRelativeL2Loss,
+    )
+    from budding_yeast_v2.utils.sampling.baseline.clustering_sensitivity import select as select_cs
+    from budding_yeast_v2.utils.sampling.contracts import PoolInputs, QueriedTraining, SamplingContext
+    from budding_yeast_v2.utils.sampling.generation.policies import GenerationPolicy
+    from budding_yeast_v2.utils.sampling.baseline.ogas import OGASConfig
+
+    torch.manual_seed(7)
+    hidden=torch.randn(3,4,7,dtype=torch.float64)
+    weight=torch.randn(2,4,dtype=torch.float64,requires_grad=True)
+    bias=torch.randn(2,dtype=torch.float64,requires_grad=True)
+    prediction=torch.einsum('ch,bht->bct',weight,hidden)+bias[None,:,None]
+    target=torch.randn(3,2,7,dtype=torch.float64)
+    for criterion in (SafeRelativeL2Loss(seq_len=7), RelativeL2Loss(eps=.05), MSEOnlyLoss(), HybridMSERelLoss()):
+        actual=[]
+        for i in range(3):
+            loss=criterion(prediction[i:i+1],target[i:i+1])
+            a,b=torch.autograd.grad(loss,(weight,bias),retain_graph=True)
+            actual.append(torch.cat((a.flatten(),b)))
+        got=criterion_head_gradients(prediction,target,hidden,criterion=criterion)
+        torch.testing.assert_close(got,torch.stack(actual),rtol=1e-5,atol=1e-6)
+
+    # clustering_sensitivity & OGAS observe() follow active training criterion automatically.
+    params=np.arange(24.,dtype=np.float32).reshape(6,4)
+    init=np.ones((6,2),dtype=np.float32)
+    traj=np.arange(84.,dtype=np.float32).reshape(6,2,7)
+    pool=PoolInputs(np.arange(6),params,init)
+    for criterion,expected_name in ((SafeRelativeL2Loss(seq_len=7),'SafeRelativeL2Loss'),(MSEOnlyLoss(),'MSEOnlyLoss')):
+        pred_tensor=torch.from_numpy(traj)+1.5
+        member=SimpleNamespace(criterion=criterion)
+        predictor=SimpleNamespace(
+            members=[member],
+            normalization=SimpleNamespace(targets=lambda y:torch.as_tensor(y,dtype=torch.float32)),
+            batches=lambda view:[(0,pred_tensor[view.ids])],
+        )
+        ctx=SamplingContext(pool,QueriedTraining(pool,traj),predictor,seed=42,device='cpu',
+                            label_reader=lambda ids:dict(data=traj[ids]))
+        res=select_cs(ctx,4,'clustering_sensitivity')
+        assert res.diagnostics['center_loss_metric']==expected_name
+
+        from budding_yeast_v2.utils.sampling.generation.online import batch_difficulty
+        from budding_yeast_v2.utils.sampling.baseline.ogas import ConditionalOGAS
+        expected_diff=criterion.per_sample(pred_tensor,torch.from_numpy(traj)).numpy()
+        got_diff=batch_difficulty(pred_tensor,torch.from_numpy(traj),'criterion',criterion=criterion)
+        np.testing.assert_allclose(got_diff,expected_diff,rtol=1e-6,atol=1e-6)
+        ogas_ctrl=ConditionalOGAS(np.column_stack((params,init)),42,
+                                  OGASConfig(width=8,diffusion_steps=4,sampling_steps=2,updates=1,batch_size=4))
+        ogas_ctrl.observe(np.column_stack((params,init)),got_diff,is_reference=np.ones(6,dtype=bool))
+        assert np.allclose(ogas_ctrl.signal_mean,expected_diff.mean(),rtol=1e-5)
+
+        # residual_topk and HGGS MGS refresh() also follow active training criterion.
+        from budding_yeast_v2.utils.sampling.baseline.offline import select as select_offline
+        rt_res=select_offline(ctx,3,'residual_topk')
+        assert expected_name in rt_res.diagnostics['score']
+        np.testing.assert_array_equal(rt_res.ids,np.argsort(-expected_diff,kind='stable')[:3])
+
+        hggs_policy=GenerationPolicy('hggs_projected',pool,traj,seed=42,hggs=HGGSConfig(mixture=False))
+        hggs_policy.refresh(pool,traj,predictor)
+        np.testing.assert_array_equal(hggs_policy.controller.high,np.argsort(expected_diff,kind='stable')[-2:])
+
+
 def test_low_rank_formula_has_defined_basis_loss_and_native_weighted_estimator():
     x=np.array([[3.,0.,0.],[0.,2.,0.],[0.,0.,1.],[1.,1.,1.]])
     scores,details=sensitivity_scores(x,rank=2,gamma=5,lam=1,xi=.01)
@@ -82,6 +146,14 @@ def test_eracs_spectral_covariance_and_weighted_omp_gradient_objective():
     g=np.array([[1.,0.],[3.,0.],[0.,2.],[0.,4.],[2.,2.],[1.,1.]])
     covariance=np.cov(g,rowvar=False)
     assert gradient_snr(g)==pytest.approx(np.linalg.norm(g.mean(0))/np.sqrt(np.linalg.eigvalsh(covariance)[-1]))
+    expected_cv=float(np.mean(np.std(g,axis=0,ddof=0)/(np.mean(np.abs(g),axis=0)+1e-8)))
+    assert gradient_cv(g)==pytest.approx(expected_cv)
+    # Official ERACS / CORDS positive=True OMP picks argmax(means @ residual) without norm division or abs().
+    # Here target = mean = [1.5, 0.25]; atom 0 has dot 1.5*10 + 0.25*1 = 15.25 (wins unnormalized),
+    # atom 1 has higher cosine similarity with target ([0.15, 0.025]), atom 2 has huge negative dot (-50).
+    asym=np.array([[10.,1.],[0.15,0.025],[-30.,-0.025],[25.85,0.]])
+    idx_one,_,_=weighted_omp(asym,1,group_size=1,seed=0)
+    assert int(idx_one[0])==3
     indices,weights,report=weighted_omp(g,4,group_size=2,seed=42)
     assert len(indices)==len(set(indices))==4 and (weights>=0).all()
     actual=np.linalg.norm((g[indices]*weights[:,None]).mean(0)-g.mean(0))
@@ -92,15 +164,13 @@ def test_eracs_spectral_covariance_and_weighted_omp_gradient_objective():
 
 def test_hggs_gf_equation_and_multigrid_boxes_restore_rng():
     x=np.arange(6.)[:,None];y=x*x
-    expected=[]
-    for i in range(6):
-        ids=np.argsort(np.abs(x[:,0]-x[i,0]));ids=ids[ids!=i][:2]
-        expected.append(np.mean(((y[ids]-y[i])**2/(x[ids]-x[i])**2)))
-    # Use all neighbors to avoid any nearest-neighbor tie ordering ambiguity.
-    all_score=gradient_degree(x,y,neighbors=5)
+    # Official dataloader.py (default): ||dy||_2 / ||dx||_2; paper Eq.4 option: ||dy||_2^2 / ||dx||_2^2.
+    all_l2=gradient_degree(x,y,neighbors=5)
+    all_sq=gradient_degree(x,y,neighbors=5,metric='squared_ratio')
     for i in range(6):
         ids=np.setdiff1d(np.arange(6),i)
-        assert all_score[i]==pytest.approx(np.mean(((y[ids]-y[i])**2/(x[ids]-x[i])**2)))
+        assert all_l2[i]==pytest.approx(np.mean(np.abs(y[ids]-y[i])/np.abs(x[ids]-x[i])))
+        assert all_sq[i]==pytest.approx(np.mean(((y[ids]-y[i])**2/(x[ids]-x[i])**2)))
     sampler=MultigridGenetic(42,HGGSConfig(mixture=False));sampler.refresh(np.c_[x,y],np.arange(6.))
     state=deepcopy(sampler.state_dict());targets,report=sampler.propose(8)
     for target,(a,b) in zip(targets,report['parent_indices']):
@@ -136,7 +206,8 @@ def test_low_rank_full_weighted_pilot_selection_training_eval_and_cache(tmp_path
 @pytest.mark.parametrize('pool',['mutation','lhs'])
 def test_dynamic_complete_chain_and_resume_after_eval_interruption(tmp_path,method,pool):
     root=protocol(tmp_path);options=dict(epochs=3,warmup=0,bootstrap_epochs=1,acquisition_epochs=2,steps_per_epoch=2,
-        delta=2,stream_batch=4,reference_rows=2,sketch_dim=4,check_every=1,snr_threshold=1e9,omp_group_size=2)
+        delta=2,stream_batch=4,reference_rows=2,sketch_dim=4,check_every=1,snr_threshold=1e9,omp_group_size=2,
+        retrain_final=True)
     from budding_yeast_v2.utils.sampling.generation.cohorts import FrozenCohorts
     with patch.object(FrozenCohorts,'evaluate',side_effect=RuntimeError('injected evaluation interruption')):
         with pytest.raises(RuntimeError,match='injected evaluation'):
@@ -145,6 +216,8 @@ def test_dynamic_complete_chain_and_resume_after_eval_interruption(tmp_path,meth
     report=json.loads((output/'_state/completion.json').read_text())
     assert report['resident_training_inputs']==8 and report['optimizer_steps']==6
     assert report['training_draws']==24 and report['unique_labels_accessed']>=8
+    assert report['retrain_final'] is True and report['retrain_epochs']==2 and report['retrain_metrics'] is not None
+    assert (output/'retrain/eval/global_metrics_denorm.json').exists()
     assert report['best_checkpoint_exposure'] is not None and report['events']
     if method in ('peaks_regression','random_stream'):
         assert report['events'][0]['step']>=options['bootstrap_epochs']*options['steps_per_epoch']

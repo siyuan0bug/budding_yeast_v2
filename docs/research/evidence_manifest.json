@@ -1,6 +1,6 @@
 {
   "record": "mutant_aware_sampling_research_journal",
-  "verified_at": "2026-11-27T19:25:00+08:00",
+  "verified_at": "2026-11-29T14:58:00+08:00",
   "scope": "Cited evidence document snapshots; SHA256 records file identity, not scientific validity. Training/simulation activity is recorded per experiment.",
   "evidence": [
     {
@@ -412,6 +412,26 @@
       "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/probes/route_a_pool_ceiling_s123_20261127/run_route_a.py",
       "sha256": "7a5a4197e148354d98c7bf9479a8f858484fca729b3d57c000ac7bee1fb85139",
       "bytes": 25300
+    },
+    {
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/scripts/launch/run_unified_baselines_gpu03.py",
+      "sha256": "1818d455f3cb87f73252ad88a271500e85e6f898eff89412818835fdc85b80a5",
+      "bytes": 11626
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/shared/pool100k_rel_l2_safe/seed_42/configurations/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e100-100-100-100-200/protocol.json",
+      "sha256": "2613b104e370f954923ee9dda52d3011f25c077c57b5b09f3e57e9d2041cc4ce",
+      "bytes": 2504
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/shared/pool100k_rel_l2_safe/seed_123/configurations/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e100-100-100-100-200/protocol.json",
+      "sha256": "533037fd6f58f8564ff544f5eab2ac1708af7837b3cf208372dbe1313f8cd3c1",
+      "bytes": 2507
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/shared/pool100k_rel_l2_safe/seed_1024/configurations/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e100-100-100-100-200/protocol.json",
+      "sha256": "0e300ed850926dca78411a1af5ae7e64a2eef37964e3d470d3cb5df319456636",
+      "bytes": 2510
     }
   ]
 }

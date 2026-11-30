@@ -8,6 +8,7 @@ import torch
 from sklearn.cluster import KMeans
 
 from ..contracts import PoolInputs, SamplingResult
+from .regression import criterion_per_sample
 
 
 def select(context, budget, name):
@@ -35,7 +36,8 @@ def select(context, budget, name):
         context.pool.params[representatives], context.pool.initial[representatives])
     targets = context.predictor.normalization.targets(context.label_reader(representative_view.ids)['data'])
     prediction = torch.cat([value for _, value in context.predictor.batches(representative_view)])
-    center_loss = (prediction - targets).square().flatten(1).mean(1).numpy()
+    center_loss_t, loss_metric = criterion_per_sample(context.predictor, prediction, targets)
+    center_loss = center_loss_t.detach().cpu().numpy()
     loss_by_cluster[present] = center_loss
     holder = .1
     scores = loss_by_cluster[assignments] + holder * distance
@@ -71,6 +73,7 @@ def select(context, budget, name):
         probabilities=probabilities[indices], diagnostics=dict(
             source='Axiotis2024 Algorithm1 and experimental representative-center adaptation',
             source_type='paper_reimplementation', embedding='candidate input Z-score',
+            center_loss_metric=loss_metric,
             z=2, holder_lambda=holder, representative_queries=context.pool.ids[representatives].tolist(),
             draw_slots=int(budget), unique_draw_inputs=len(indices), replacement=native,
             draw_ids=context.pool.ids[draws].tolist(), multiplicity=multiplicity.tolist(),

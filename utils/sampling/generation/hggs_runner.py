@@ -2,6 +2,7 @@
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict,replace
 import json
+import math
 import multiprocessing as mp
 import os
 from pathlib import Path
@@ -25,7 +26,7 @@ from ..benchmark.reports import save_progress_reports
 from ..contracts import QueriedTraining
 from .cohorts import FrozenCohorts
 from .domain import FrozenBuddingDomain
-from .hggs_initial import prepare_hggs_initial
+from .hggs_initial import prepare_hggs_initial,hggs_mgs_schedule
 from .hggs_stages import HGGSStages
 from .policies import GenerationPolicy
 from .storage import GeneratedTrainingStore
@@ -33,10 +34,10 @@ from .runner import _view,_acquire,_artifacts,worker_lifecycle
 
 
 class MGSProvider:
-    def __init__(self,store,domain,policy,executor,directory,cfg,device,options):
+    def __init__(self,store,domain,policy,executor,directory,cfg,device,options,*,initial_count=None):
         self.store,self.domain,self.policy,self.executor=store,domain,policy,executor
         self.directory,self.cfg,self.device,self.options=directory,cfg,device,options
-        self.cache=None;self.active=cfg.budgets[0]
+        self.cache=None;self.active=int(store.count if initial_count is None else initial_count)
     def state(self):return dict(active=self.active)
     def restore(self,state):
         self.active=int(state['active']);self.cache=None
@@ -71,7 +72,7 @@ def run_hggs(protocol,pool,output,*,device='cpu',workers=4,bank_size=512,query_b
     if pool not in definition['pools'] or cfg.validation_metric!='normalized_loss':raise ValueError('HGGS requires a source pool and normalized validation')
     if pool=='lhs' and lhs_config is None:raise ValueError('Provide the frozen LHS specification')
     if min(workers,bank_size,query_batch_size,max_attempts_mult)<1 or query_batch_size>bank_size:raise ValueError('Invalid HGGS query limits')
-    settings=dict(workflow='hggs_continuous_gf_mgs_v2',protocol=definition['fingerprint'],pool=pool,
+    settings=dict(workflow='hggs_continuous_gf_mgs_v4',protocol=definition['fingerprint'],pool=pool,
         method='hggs_projected',seed=cfg.seed,training=asdict(cfg),hggs=asdict(settings_hggs),
         workers=workers,bank_size=bank_size,query_batch_size=query_batch_size,max_attempts_mult=max_attempts_mult,
         lhs_config_sha256=None if lhs_config is None else file_sha256(lhs_config),diagnostic_only=diagnostic_only,
@@ -126,50 +127,96 @@ def run_hggs(protocol,pool,output,*,device='cpu',workers=4,bank_size=512,query_b
                 import wandb
                 os.environ['WANDB_MODE']='offline'
                 wandb_run=wandb.init(project='budding_sampling_generation',mode='offline',dir=str(state_dir),config=settings)
+            gf_count=len(cohorts.initial_rows);final_budget=int(cfg.budgets[-1])
+            mgs_cycles,mgs_budgets,mgs_epochs=hggs_mgs_schedule(gf_count,final_budget,cfg.epochs[-1],settings_hggs)
+            fixed_draws=(math.ceil(final_budget/cfg.batch_size)*cfg.batch_size
+                         if settings_hggs.fixed_steps_per_epoch else None)
+            mgs_stable_epochs=int(sum(mgs_epochs[:-1]))
             with ProcessPoolExecutor(max_workers=workers,mp_context=mp.get_context('spawn'),
                     initializer=worker_lifecycle,initargs=(os.getpid(),)) as executor:
                 provider=MGSProvider(store,domain,policy,executor,directory,cfg,device,dict(bank_size=bank_size,
-                    query_batch_size=query_batch_size,max_attempts_mult=max_attempts_mult))
-                stages=HGGSStages(provider,cfg.budgets,cfg.epochs,directory/'rounds',reference,reference_ids,
-                    cohorts.validation,'val_loss_synth',keep_phase_weights=True,resume_path=state_dir/'primary/resume.ckpt')
-                snapshot=directory/'rounds/round_00/dataset.json';provider.snapshot(snapshot,cfg.budgets[0],0)
-                train_cfg=replace(cfg,budgets=(cfg.budgets[0],),epochs=(sum(cfg.epochs),),warmup=(cfg.warmup[0],))
-                with log_stage('HGGS one-reset continuous MGS training',epochs=sum(cfg.epochs)):
-                    model,_,_=fit_round(train_cfg,0,provider.training(cfg.budgets[0]),cohorts.validation,
+                    query_batch_size=query_batch_size,max_attempts_mult=max_attempts_mult),initial_count=gf_count)
+                stages=HGGSStages(provider,mgs_budgets,mgs_epochs,directory/'rounds',reference,reference_ids,
+                    cohorts.validation,'val_loss_synth',keep_phase_weights=True,resume_path=state_dir/'primary/resume.ckpt',
+                    fixed_draws=fixed_draws)
+                snapshot=directory/'rounds/round_00/dataset.json';provider.snapshot(snapshot,mgs_budgets[0],0)
+                train_cfg=replace(cfg,budgets=(mgs_budgets[0],),epochs=(sum(mgs_epochs),),
+                    warmup=(min(int(cfg.warmup[0]),sum(mgs_epochs)-1),))
+                with log_stage('HGGS one-reset continuous MGS training',epochs=sum(mgs_epochs),mgs_cycles=mgs_cycles):
+                    model,_,_=fit_round(train_cfg,0,provider.training(mgs_budgets[0]),cohorts.validation,
                         state_dir/'continuous',child_seed(cfg.seed,'hggs_mgs_model'),device=device,dataset_path=snapshot,
                         state_dir=state_dir/'primary',identity=dict(workflow=settings['workflow'],configuration=fingerprint(settings)),
                         data_adapter=stages.adapt_data,after_epoch_callbacks=(stages,),reload_dataloaders_every_n_epochs=1,
-                        monitoring=cohorts.monitoring,wandb_run=wandb_run)
+                        monitoring=cohorts.monitoring,wandb_run=wandb_run,
+                        lr_schedule=settings_hggs.lr_schedule,stable_epochs=mgs_stable_epochs)
                 model.cpu()
             progress=json.loads((directory/'rounds/stages.json').read_text())
-            if not progress['complete'] or store.count!=cfg.budgets[-1]:raise RuntimeError('Incomplete HGGS continuous stages')
+            if not progress['complete'] or store.count!=final_budget:raise RuntimeError('Incomplete HGGS continuous stages')
             records=[];histories=[];contexts={}
-            for i,budget in enumerate(cfg.budgets):
+            for i,budget in enumerate(mgs_budgets):
                 rd=directory/f'rounds/round_{i:02d}';model,norm,_=load_sampling_checkpoint(rd/'model.ckpt',device)
                 predictor=Predictor([model],norm,store.initial['data'].shape[-1],device,cfg.prediction_batch_size)
                 context=dict(model=cfg.model,loss=cfg.loss,pool=pool,method='hggs_projected',training_rows=budget,seed=cfg.seed)
                 metrics=cohorts.evaluate(predictor,rd/'eval',i,budget,
-                    plots=plots and (i == len(cfg.budgets) - 1),context={k:v for k,v in context.items() if k!='loss'})
+                    plots=plots and (i == len(mgs_budgets) - 1),context={k:v for k,v in context.items() if k!='loss'})
                 records.append(dict(round=i,training_rows=budget,metrics=metrics));contexts[i]=context
                 history=read_history(rd/'history.csv');histories.append((i,history))
                 loss_figure(history,rd/'loss.png',title=f'HGGS stage {i}',context=context)
                 save_progress_reports(directory,records,histories,contexts,rd);model.cpu()
             domain.verify()
+            retrain_metrics=None
+            if settings_hggs.retrain_final:
+                if str(device).startswith('cuda'):torch.cuda.empty_cache()
+                retrain_dir=directory/'retrain';retrain_dir.mkdir(exist_ok=True)
+                final_snapshot=directory/f'rounds/round_{len(mgs_budgets)-1:02d}/dataset.json'
+                full_training=QueriedTraining(_view(store,final_budget),store.array('data')[:final_budget])
+                retrain_epochs=int(cfg.epochs[-1])
+                retrain_warmup=min(int(cfg.warmup[-1]),max(0,retrain_epochs-1))
+                retrain_cfg=replace(cfg,budgets=(final_budget,),epochs=(retrain_epochs,),warmup=(retrain_warmup,))
+                retrain_context=dict(model=cfg.model,loss=cfg.loss,pool=pool,method='hggs_projected_retrain',
+                                     training_rows=final_budget,seed=cfg.seed,warmup=retrain_warmup)
+                with log_stage('HGGS collected-set standard cold-start retrain',samples=final_budget,epochs=retrain_epochs):
+                    rmodel,rnorm,_=fit_round(retrain_cfg,0,full_training,cohorts.validation,retrain_dir,
+                        child_seed(cfg.seed,'retrain',0,0),device=device,dataset_path=final_snapshot,
+                        identity=dict(workflow=settings['workflow'],role='cold_start_final_retrain',
+                                      configuration=fingerprint(settings)),
+                        state_dir=state_dir/'retrain_primary',plot_context=retrain_context,
+                        monitoring=cohorts.monitoring,wandb_run=wandb_run)
+                rpredictor=Predictor([rmodel],rnorm,store.initial['data'].shape[-1],device,cfg.prediction_batch_size)
+                with log_stage('HGGS collected-set cold-start evaluation',samples=final_budget):
+                    retrain_metrics=cohorts.evaluate(rpredictor,retrain_dir/'eval',0,final_budget,plots=plots,
+                        context={k:v for k,v in retrain_context.items() if k not in ('warmup','loss')})
+                rmodel.cpu()
+                if wandb_run is not None:
+                    wandb_run.log({f'evaluation_retrain/{k}/sample_channel_rel_l2_physical':v['sample_channel_rel_l2']
+                                   for k,v in retrain_metrics.items()})
             from .async_queries import query_costs
             costs=query_costs(state_dir/'ode_attempts.jsonl')
             gf_access=json.loads((state_dir/'hggs_label_access.json').read_text())
+            newly_accepted=store.count-len(store.initial_rows)
             result=dict(status='complete',accepted=store.count,shared_initial_labels=gf['shared_random_initial_overlap'],
-                newly_accepted=store.count-len(store.initial_rows),**costs,
-                training_schedule='GF continuous; one reset; MGS continuous',main_model_resets=1,
+                newly_accepted=newly_accepted,gf_count=gf_count,mgs_cycles=mgs_cycles,
+                mgs_budgets=list(mgs_budgets),mgs_epochs=list(mgs_epochs),
+                gradient_metric=settings_hggs.gradient_metric,
+                retrain_final=settings_hggs.retrain_final,
+                retrain_epochs=int(cfg.epochs[-1]) if settings_hggs.retrain_final else None,
+                retrain_metrics=retrain_metrics,
+                total_oracle_labels=int(gf_access['unique_labels_accessed'])+int(newly_accepted),**costs,
+                training_schedule='GF continuous (50%); one reset; MGS continuous (50%, official frequency)',main_model_resets=1,
                 normalization='shared_initial_training_frozen',training_costs=training_costs(directory),
-                hggs_gf=dict(coarse_labels=gf['coarse_labels'],unique_labels_accessed=gf_access['unique_labels_accessed'],
+                hggs_gf=dict(coarse_labels=gf['coarse_labels'],gf_count=gf_count,
+                    boundary_count=gf['boundary_count'],global_residual_count=gf['global_residual_count'],
+                    unique_labels_accessed=gf_access['unique_labels_accessed'],
                     initial_cohort_matches_shared_random=False,
                     pilot_training=json.loads((state_dir/'hggs_pilot/primary/_state/training.json').read_text())),
                 stage_records=progress['records'],sources_unchanged=True,source_trajectories_copied=False)
             result['artifacts']=_artifacts(directory)
             for p in [*directory.glob('rounds/round_*/stage.json'),directory/'rounds/stages.json',
-                      state_dir/'primary/training.json',state_dir/'primary/last_weights.ckpt',state_dir/'continuous/history.csv']:
-                result['artifacts'][str(p.relative_to(directory))]=file_sha256(p)
+                      state_dir/'primary/training.json',state_dir/'primary/last_weights.ckpt',state_dir/'continuous/history.csv',
+                      *directory.glob('retrain/*'),*directory.glob('retrain/eval/*'),
+                      state_dir/'retrain_primary/training.json',state_dir/'retrain_primary/last_weights.ckpt']:
+                if p.is_file():
+                    result['artifacts'][str(p.relative_to(directory))]=file_sha256(p)
             atomic_json(done,result);log_event('COMPLETE','HGGS continuous experiment',path=directory,samples=store.count)
             return directory
         finally:

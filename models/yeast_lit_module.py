@@ -209,6 +209,8 @@ class YeastLitModule(pl.LightningModule):
         sensitivity_weight=1.0,
         system_id=None,
         min_lr=1e-6,
+        lr_schedule='cosine',
+        stable_epochs=0,
     ):
         super().__init__()
         self.save_hyperparameters()
@@ -854,15 +856,26 @@ class YeastLitModule(pl.LightningModule):
         warmup_epochs = self.hparams.get('warmup_epochs', 10)
         max_epochs = self.max_epochs
         eta_min = float(self.hparams.get('min_lr', 1e-6))
+        lr_schedule = str(self.hparams.get('lr_schedule', 'cosine'))
+        stable_epochs = int(self.hparams.get('stable_epochs', 0))
+        if lr_schedule not in ('cosine', 'wsd'):
+            raise ValueError(f'Unsupported lr_schedule {lr_schedule!r}; choose cosine or wsd')
+        if stable_epochs < 0:
+            raise ValueError('stable_epochs must be non-negative')
         if not math.isfinite(self.lr) or self.lr <= 0 or not math.isfinite(eta_min) or not 0 <= eta_min <= self.lr:
             raise ValueError('min_lr must be finite and between zero and the peak learning rate')
+
+        decay_start = max(warmup_epochs, stable_epochs) if lr_schedule == 'wsd' else warmup_epochs
 
         def lr_lambda(epoch):
             if epoch < warmup_epochs:
                 # 线性 warmup: 0 → 1
                 return epoch / max(warmup_epochs, 1)
+            if lr_schedule == 'wsd' and epoch < decay_start:
+                # WSD 稳定平台期: 恒定 peak LR = 1.0
+                return 1.0
             # Cosine annealing: 1 → eta_min/lr
-            progress = min(1., max(0., (epoch - warmup_epochs) / max(max_epochs - warmup_epochs, 1)))
+            progress = min(1., max(0., (epoch - decay_start) / max(max_epochs - decay_start, 1)))
             return eta_min / self.lr + 0.5 * (1.0 - eta_min / self.lr) * (1.0 + math.cos(math.pi * progress))
 
         scheduler = LambdaLR(optimizer, lr_lambda)

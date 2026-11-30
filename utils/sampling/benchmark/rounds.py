@@ -19,7 +19,7 @@ from budding_yeast_v2.utils.experiments.resources import resource_slot
 def fit_round(config,round_index,training,validation,output,model_seed,*,device='cpu',
               member=0,weights=None,identity=None,wandb_run=None,dataset_path=None,state_dir=None,plot_context=None,monitoring=None,
               extra_callbacks=(),data_adapter=None,after_epoch_callbacks=(),reload_dataloaders_every_n_epochs=0,
-              normalization_reference=None,normalization_reference_rows=None):
+              normalization_reference=None,normalization_reference_rows=None,lr_schedule='cosine',stable_epochs=0):
     if dataset_path is None:raise ValueError('Complete-pool rounds require an ordered training snapshot')
     dataset_path=Path(dataset_path).resolve()
     with resource_slot('data', 'training preprocessing'):
@@ -68,7 +68,7 @@ def fit_round(config,round_index,training,validation,output,model_seed,*,device=
             width=config.width,modes=config.modes,n_blocks=config.n_blocks,loss_type=config.loss,
             lr=config.lr,weight_decay=config.weight_decay,max_epochs=epochs,
             warmup_epochs=int(config.warmup[round_index]),min_lr=config.min_lr,norm_type=dm.norm_type,
-            seq_len=dm.T_STEPS,system_id=dm.system_id)
+            seq_len=dm.T_STEPS,system_id=dm.system_id,lr_schedule=lr_schedule,stable_epochs=int(stable_epochs))
         if config.loss=='rel_l2':model.criterion.eps=config.relative_l2_eps
         return model
     identity=dict(identity or {},round=int(round_index),member=int(member),

@@ -11,39 +11,47 @@ import torch
 from torch import nn
 
 
-OGAS_IMPLEMENTATION_VERSION = 'author_cfg_and_reference_provenance_v2'
+OGAS_IMPLEMENTATION_VERSION = 'official_v2_aligned_v3'
 
 
 @dataclass(frozen=True)
 class OGASConfig:
-    width: int = 128
-    diffusion_steps: int = 1000
-    sampling_steps: int = 50
+    width: int = 512
+    diffusion_steps: int = 100
+    sampling_steps: int = 100
     updates: int = 50
     batch_size: int = 128
-    capacity: int = 20000
-    learning_rate: float = 1e-4
-    exploration: float = .1
-    ema_decay: float = .99
+    capacity: int = 6000
+    learning_rate: float = 2e-4
+    exploration: float = .3
+    ema_decay: float = .7
     maximum_signal: float = 5.
+    signal_window: int = 20
+    loss_sampling_alpha: float = 1.
     minimum_weight: float = .1
     maximum_weight: float = 10.
     condition_dropout: float = .1
     guidance_scale: float = 5.
-    paper_version: str = 'arxiv_v1'
+    paper_version: str = 'arxiv_v2'
     discriminator_learning_rate: float = 1e-4
     discriminator_weight_decay: float = .01
     discriminator_logit_penalty: float = .03
+    discriminator_dropout: float = .1
+    clamp_x0: bool = True
+    dynamic_condition_range: bool = True
 
     def validate(self):
-        if min(self.width,self.diffusion_steps,self.sampling_steps,self.updates,self.batch_size,self.capacity)<1:
+        if min(self.width,self.diffusion_steps,self.sampling_steps,self.updates,self.batch_size,
+               self.capacity,self.signal_window)<1:
             raise ValueError('Invalid OGAS dimensions')
         vals=(self.learning_rate,self.exploration,self.ema_decay,self.maximum_signal,
-              self.minimum_weight,self.maximum_weight,self.condition_dropout,self.guidance_scale)
+              self.minimum_weight,self.maximum_weight,self.condition_dropout,self.guidance_scale,
+              self.loss_sampling_alpha,self.discriminator_dropout)
         if not np.isfinite(vals).all() or self.learning_rate<=0 or not 0<self.exploration<1:
             raise ValueError('Invalid OGAS settings')
         if (not 0<=self.ema_decay<1 or min(vals[3:6])<=0 or self.minimum_weight>self.maximum_weight
-                or not 0<=self.condition_dropout<1 or self.guidance_scale<0):
+                or not 0<=self.condition_dropout<1 or self.guidance_scale<0
+                or self.loss_sampling_alpha<0 or not 0<=self.discriminator_dropout<1):
             raise ValueError('Invalid OGAS signal/weight bounds')
         if (self.paper_version not in ('arxiv_v1','arxiv_v2')
                 or not np.isfinite((self.discriminator_learning_rate,self.discriminator_weight_decay,
@@ -115,18 +123,41 @@ class ConditionalDenoiser(nn.Module):
         return self.output(h)
 
 
+class RatioDiscriminator(nn.Module):
+    """Official RatioMLP with thread-safe generator-seeded inverted dropout."""
+    def __init__(self,dimension,dropout=.1):
+        super().__init__()
+        self.fc1=nn.Linear(dimension,64)
+        self.act=nn.ReLU()
+        self.dropout=nn.Dropout(dropout)
+        self.fc2=nn.Linear(64,1)
+
+    def forward(self,x,*,generator=None):
+        h=self.act(self.fc1(x))
+        if self.training and self.dropout.p>0:
+            if generator is None:
+                h=self.dropout(h)
+            else:
+                keep=1.-self.dropout.p
+                mask=(torch.rand(h.shape,device=h.device,dtype=h.dtype,generator=generator)<keep).to(h.dtype)
+                h=h*mask/keep
+        return self.fc2(h)
+
+
 class ConditionalOGAS:
     def __init__(self,initial_inputs,seed=42,config=OGASConfig(),device='cpu'):
         self.config=config.validate();self.device=torch.device(device)
         x=np.asarray(initial_inputs,dtype=np.float32)
         if x.ndim!=2 or len(x)<2 or not np.isfinite(x).all():raise ValueError('Need finite initial OGAS inputs')
         self.mean=x.mean(0);self.scale=x.std(0);self.scale=np.where(self.scale>1e-8,self.scale,1.)
+        z0=(x-self.mean)/self.scale
+        self.bound_low=z0.min(0).astype(np.float32);self.bound_high=z0.max(0).astype(np.float32)
         self.dimension=x.shape[1]
         with torch.random.fork_rng(devices=[]):
             torch.random.default_generator.manual_seed(seed)
             self.generator=ConditionalDenoiser(self.dimension,config.width,time_scale=config.diffusion_steps,
                                               residual_modulation=config.paper_version=='arxiv_v1').to(device)
-            self.discriminator=nn.Sequential(nn.Linear(self.dimension,64),nn.ReLU(),nn.Linear(64,1)).to(device)
+            self.discriminator=RatioDiscriminator(self.dimension,config.discriminator_dropout).to(device)
         self.noise_rng=torch.Generator(device=self.device).manual_seed(int(seed))
         self.rng=np.random.default_rng(seed)
         self.optimizer=torch.optim.Adam(self.generator.parameters(),lr=config.learning_rate)
@@ -138,7 +169,13 @@ class ConditionalOGAS:
         self.alpha=1-self.beta;self.cumulative=torch.cumprod(self.alpha,0)
         self.inputs=np.empty((0,self.dimension),np.float32);self.signals=np.empty(0,np.float32)
         self.is_reference=np.empty(0,dtype=bool)
-        self.signal_mean=0.;self.signal_scale=1.;self.cycles=0
+        self.signal_mean=0.;self.signal_scale=1.;self.signal_initialized=False
+        self.signal_bounds=[];self.cycles=0
+
+    def _update_bounds(self,x):
+        z=(np.asarray(x,dtype=np.float32)-self.mean)/self.scale
+        self.bound_low=np.minimum(self.bound_low,z.min(0)).astype(np.float32)
+        self.bound_high=np.maximum(self.bound_high,z.max(0)).astype(np.float32)
 
     def normalize(self,x):
         x=np.asarray(x,dtype=np.float32)
@@ -156,10 +193,19 @@ class ConditionalOGAS:
         if reference.shape!=(len(x),) or reference.dtype!=np.bool_:
             raise ValueError('OGAS feedback reference provenance must be aligned boolean flags')
         if not len(x):return
-        decay=self.config.ema_decay
-        self.signal_mean=decay*self.signal_mean+(1-decay)*float(s.mean())
-        self.signal_scale=decay*self.signal_scale+(1-decay)*float(s.std())
-        standardized=(s-self.signal_mean)/max(self.signal_scale,1e-6)
+        self._update_bounds(x)
+        batch_mean=float(s.mean());batch_std=max(float(s.std()),1e-6)
+        if not self.signal_initialized:
+            self.signal_mean=batch_mean;self.signal_scale=batch_std;self.signal_initialized=True
+        else:
+            decay=self.config.ema_decay
+            self.signal_mean=decay*self.signal_mean+(1-decay)*batch_mean
+            self.signal_scale=decay*self.signal_scale+(1-decay)*batch_std
+        standardized=np.clip((s-self.signal_mean)/max(self.signal_scale,1e-6),
+                             -self.config.maximum_signal,self.config.maximum_signal).astype(np.float32)
+        self.signal_bounds.append((float(standardized.min()),float(standardized.max())))
+        if len(self.signal_bounds)>self.config.signal_window:
+            self.signal_bounds=self.signal_bounds[-self.config.signal_window:]
         self.inputs=np.concatenate((self.inputs,x))[-self.config.capacity:]
         self.signals=np.concatenate((self.signals,standardized))[-self.config.capacity:]
         self.is_reference=np.concatenate((self.is_reference,reference))[-self.config.capacity:]
@@ -168,13 +214,15 @@ class ConditionalOGAS:
         if not len(self.inputs):raise ValueError('OGAS needs revealed feedback')
         reference=self.normalize(reference_inputs)
         if not len(reference):raise ValueError('Need nonempty legal reference proposal bank')
+        self._update_bounds(reference_inputs)
         x=self.normalize(self.inputs);signals=torch.tensor(self.signals,device=self.device)
         diagnostics={}
         for _ in range(self.config.updates):
             ids=torch.randint(len(x),(min(self.config.batch_size,len(x)),),device=self.device,generator=self.noise_rng)
             refs=torch.randint(len(reference),(len(ids),),device=self.device,generator=self.noise_rng)
             values=x[ids];condition=signals[ids]
-            logits=self.discriminator(torch.cat((values,reference[refs]))).squeeze(1)
+            self.discriminator.train()
+            logits=self.discriminator(torch.cat((values,reference[refs])),generator=self.noise_rng).squeeze(1)
             labels=torch.cat((torch.zeros(len(ids),device=self.device),torch.ones(len(ids),device=self.device)))
             dloss=nn.functional.binary_cross_entropy_with_logits(logits,labels)
             if self.config.paper_version=='arxiv_v2':
@@ -182,6 +230,7 @@ class ConditionalOGAS:
             self.discriminator_optimizer.zero_grad();dloss.backward()
             nn.utils.clip_grad_norm_(self.discriminator.parameters(),1.,error_if_nonfinite=True)
             self.discriminator_optimizer.step()
+            self.discriminator.eval()
             with torch.no_grad():
                 reference_logits=self.discriminator(values).squeeze(1)
                 reference_fraction=float(self.is_reference[ids.cpu().numpy()].mean())
@@ -217,8 +266,22 @@ class ConditionalOGAS:
         reference=np.asarray(reference_inputs,dtype=np.float32)
         self.normalize(reference)
         if not len(reference):raise ValueError('Missing reference inputs')
-        condition=self.config.maximum_signal*torch.rand(count,device=self.device,generator=self.noise_rng).sqrt()
+        self._update_bounds(reference)
+        exponent=1./(self.config.loss_sampling_alpha+1.)
+        u=torch.rand(count,device=self.device,generator=self.noise_rng)
+        if self.config.dynamic_condition_range and self.signal_bounds:
+            min_loss=float(min(lo for lo,_ in self.signal_bounds))
+            max_loss=float(min(self.config.maximum_signal,max(hi for _,hi in self.signal_bounds)))
+            if max_loss<=min_loss:
+                condition=torch.full((count,),min_loss,device=self.device,dtype=torch.float32)
+            else:
+                condition=(torch.pow(u,exponent)*(max_loss-min_loss)+min_loss).clamp(min=min_loss,max=max_loss)
+        else:
+            min_loss,max_loss=0.,float(self.config.maximum_signal)
+            condition=self.config.maximum_signal*torch.pow(u,exponent)
         x=torch.randn((count,self.dimension),device=self.device,generator=self.noise_rng)
+        low_t=torch.as_tensor(self.bound_low,device=self.device)
+        high_t=torch.as_tensor(self.bound_high,device=self.device)
         schedule=np.unique(np.linspace(0,self.config.diffusion_steps-1,
                                        min(self.config.sampling_steps,self.config.diffusion_steps),dtype=int))[::-1]
         for position,i in enumerate(schedule):
@@ -226,28 +289,41 @@ class ConditionalOGAS:
             conditional=self.generator(x,t,condition)
             unconditional=self.generator(x,t,condition,torch.ones(count,dtype=torch.bool,device=self.device))
             noise=guided_noise(conditional,unconditional,self.config.guidance_scale)
+            sqrt_ac=self.cumulative[i].sqrt().clamp_min(1e-12)
+            sqrt_oma=(1-self.cumulative[i]).sqrt().clamp_min(1e-12)
+            x0_bounded=None
+            if self.config.clamp_x0:
+                x0_pred=(x-sqrt_oma*noise)/sqrt_ac
+                x0_bounded=torch.clamp(x0_pred,min=low_t,max=high_t)
+                noise=(x-sqrt_ac*x0_bounded)/sqrt_oma
             previous=(self.cumulative[schedule[position+1]] if position+1<len(schedule)
                       else self.cumulative.new_tensor(1.))
             alpha=self.cumulative[i]/previous;beta=1-alpha
-            x=(x-beta*noise/(1-self.cumulative[i]).sqrt())/alpha.sqrt()
-            if position+1<len(schedule):
-                variance=beta*(1-previous)/(1-self.cumulative[i])
-                x+=variance.sqrt()*torch.randn(x.shape,device=self.device,generator=self.noise_rng)
+            if position+1==len(schedule) and x0_bounded is not None:
+                x=x0_bounded
+            else:
+                x=(x-beta*noise/sqrt_oma)/alpha.sqrt()
+                if position+1<len(schedule):
+                    variance=beta*(1-previous)/(1-self.cumulative[i])
+                    x+=variance.sqrt()*torch.randn(x.shape,device=self.device,generator=self.noise_rng)
         values=x.cpu().numpy()*self.scale+self.mean
         explore=(self.rng.random(count)<self.config.exploration if exploration else np.zeros(count,dtype=bool))
         values[explore]=reference[self.rng.integers(len(reference),size=int(explore.sum()))]
         if not np.isfinite(values).all():raise FloatingPointError('Nonfinite OGAS proposal')
         return values,dict(exploration_count=int(explore.sum()),reference_flags=explore.tolist(),
-                           maximum_target_signal=self.config.maximum_signal,
+                           minimum_target_signal=min_loss,maximum_target_signal=max_loss,
+                           clamp_x0=self.config.clamp_x0,
                            guidance_convention='unconditional + w * (conditional - unconditional)')
 
     def state_dict(self):
         return dict(implementation_version=OGAS_IMPLEMENTATION_VERSION,
             config=asdict(self.config),mean=self.mean,scale=self.scale,
+            bound_low=self.bound_low,bound_high=self.bound_high,
             generator=self.generator.state_dict(),discriminator=self.discriminator.state_dict(),
             optimizer=self.optimizer.state_dict(),discriminator_optimizer=self.discriminator_optimizer.state_dict(),
             inputs=self.inputs,signals=self.signals,is_reference=self.is_reference,
             signal_mean=self.signal_mean,signal_scale=self.signal_scale,
+            signal_initialized=self.signal_initialized,signal_bounds=list(self.signal_bounds),
             cycles=self.cycles,rng=self.rng.bit_generator.state,noise_rng=self.noise_rng.get_state())
 
     def load_state_dict(self,state):
@@ -257,10 +333,12 @@ class ConditionalOGAS:
         flags=np.asarray(state['is_reference'])
         if flags.dtype!=np.bool_ or flags.shape!=(len(state['inputs']),):
             raise ValueError('Invalid saved OGAS reference provenance')
-        for key in ('mean','scale','inputs','signals','is_reference'):
+        for key in ('mean','scale','bound_low','bound_high','inputs','signals','is_reference'):
             setattr(self,key,np.asarray(state[key]).copy())
         for key in ('generator','discriminator','optimizer','discriminator_optimizer'):
             getattr(self,key).load_state_dict(state[key])
         self.signal_mean=float(state['signal_mean']);self.signal_scale=float(state['signal_scale'])
+        self.signal_initialized=bool(state['signal_initialized'])
+        self.signal_bounds=[tuple(map(float,pair)) for pair in state['signal_bounds']]
         self.cycles=int(state['cycles']);self.rng.bit_generator.state=state['rng']
         self.noise_rng.set_state(state['noise_rng'].cpu())

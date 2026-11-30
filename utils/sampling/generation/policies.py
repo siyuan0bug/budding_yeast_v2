@@ -20,7 +20,7 @@ from ..ours.drec import DREC_GEN_METHODS
 OUR_METHODS=MECHANISTIC_METHODS+ADAPTIVE_METHODS+DMCED_GEN_METHODS+SWITCH_D2_GEN_METHODS+EPISTEMIC_D2_GEN_METHODS+CEBS_GEN_METHODS+BIF_SYNTH_GEN_METHODS+DREC_GEN_METHODS
 
 
-METHODS=('random_generate','oed_temporal','ogas_round_projected','hggs_projected') + OUR_METHODS
+METHODS=('random_generate','oed_temporal','hggs_projected') + OUR_METHODS
 
 
 class GenerationPolicy:
@@ -34,7 +34,6 @@ class GenerationPolicy:
         if name=='oed_temporal':
             self.controller=BayesianOED(x,seed,oed)
             self.controller.observe(x,temporal_informativeness(trajectories,channel_scale=self.channel_scale,config=oed))
-        elif name=='ogas_round_projected':self.controller=ConditionalOGAS(x,seed,ogas,device)
         elif name=='hggs_projected':
             self.controller=MultigridGenetic(seed,hggs)
             self.mean=x.mean(0);self.scale=x.std(0);self.scale[self.scale<1e-8]=1.
@@ -82,10 +81,16 @@ class GenerationPolicy:
                 raise ValueError('HGGS refresh target must be a positive sample count')
             target=int(target)
         if target is not None and self.refreshed_target==target:return
+        from ..baseline.regression import resolve_criterion
+        criterion=resolve_criterion(predictor)
         residual=np.empty(len(inputs.ids))
         for start,prediction in predictor.batches(inputs):
             normalized_truth=predictor.normalization.targets(truth[start:start+len(prediction)])
-            residual[start:start+len(prediction)]=torch.linalg.vector_norm((prediction-normalized_truth).flatten(1),dim=1).numpy()
+            if criterion is not None:
+                batch_res=criterion.per_sample(prediction,normalized_truth).detach().cpu().numpy()
+            else:
+                batch_res=torch.linalg.vector_norm((prediction-normalized_truth).flatten(1),dim=1).numpy()
+            residual[start:start+len(prediction)]=batch_res
         self.controller.refresh(feature_inputs(inputs),residual)
         self.refreshed_target=target
 
@@ -93,17 +98,6 @@ class GenerationPolicy:
         x=feature_inputs(inputs)
         if self.name=='oed_temporal':
             self.controller.observe(x,temporal_informativeness(truth,channel_scale=self.channel_scale,config=self.oed_config))
-        elif self.name=='ogas_round_projected':
-            if predictor is None:raise ValueError('OGAS requires the pre-query surrogate for difficulty feedback')
-            observed=predictor.normalization.targets(truth).double()
-            prediction=torch.cat([v for _,v in predictor.batches(inputs)]).double()
-            # Same smooth, uncapped sample/channel loss as the main task,
-            # reduced per input. Only revealed synthetic trajectories are used.
-            eps=float(getattr(predictor.members[0].criterion,'eps',.01)) if getattr(predictor,'members',None) else .01
-            difficulty=(torch.linalg.vector_norm(prediction-observed,dim=-1)
-                        /torch.hypot(torch.linalg.vector_norm(observed,dim=-1),
-                                     observed.new_tensor(eps))).mean(1).numpy()
-            self.controller.observe(x,difficulty,is_reference=is_reference)
         if self.name in ADAPTIVE_METHODS:self.controller.observe(inputs,truth)
         if self.name in DREC_GEN_METHODS:self.controller.observe(inputs,truth,predictor)
         self.feedback_rows+=len(x)
@@ -125,13 +119,7 @@ class GenerationPolicy:
             diagnostics.update(task_adaptations=['full trajectory residual replaces frequency error',
                 'MGS desired coordinates projected onto fresh canonical legal proposals'],legal_projection=True)
         else:
-            diagnostics=self.controller.train_cycle(x)
-            targets,mixture=self.controller.sample_targets(count,x)
-            ids=project_legal_targets(targets,x,self.controller.mean,self.controller.scale)
-            diagnostics.update(mixture,rule='OGAS conditional DDPM + density ratio + legal projection',
-                task_adaptations=['round-cold-start surrogate','fresh canonical legal proposal projection',
-                                  'canonical proposal reference replaces continuous box uniform'],
-                projection_dimensions=x.shape[1])
+            raise ValueError(f'Unsupported generation policy: {self.name}')
         return np.asarray(ids,dtype=int),diagnostics
 
     def state_dict(self):

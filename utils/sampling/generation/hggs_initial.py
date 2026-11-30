@@ -15,13 +15,47 @@ from ..baseline.geometry import gaussian_projection
 from .hggs_stages import GFProvider,HGGSStages
 
 
-GF_VERSION='hggs_gf_multistage_current_model_v3'
+GF_VERSION='hggs_gf_official_50_50_v4'
+
+
+def hggs_gf_budget(final_budget,settings):
+    final_budget=int(final_budget)
+    if final_budget<5:raise ValueError('HGGS requires final budget >= 5 (at least 4 GF + 1 MGS)')
+    return max(4,min(final_budget-1,int(round(final_budget*settings.gf_fraction))))
+
+
+def _distribute_epochs(total,stages):
+    total=max(int(total),int(stages))
+    values=np.full(int(stages),total//int(stages),dtype=int)
+    values[:total%int(stages)]+=1
+    return values.tolist()
+
+
+def hggs_gf_epochs(num_stages,final_epochs,settings):
+    if settings.gf_stage_epochs is not None:
+        return [int(settings.gf_stage_epochs)]*int(num_stages)
+    target=(int(settings.gf_total_epochs) if settings.gf_total_epochs is not None
+            else int(round(int(final_epochs)*settings.mgs_acquisition_fraction)))
+    return _distribute_epochs(target,num_stages)
+
+
+def hggs_mgs_schedule(gf_count,final_budget,final_epochs,settings):
+    remaining=int(final_budget)-int(gf_count)
+    if remaining<1:raise ValueError('HGGS MGS needs a positive remaining sample budget')
+    cycles=min(int(settings.mgs_cycles),remaining)
+    additions=np.full(cycles,remaining//cycles,dtype=int);additions[:remaining%cycles]+=1
+    budgets=tuple(np.r_[int(gf_count),int(gf_count)+np.cumsum(additions)].astype(int).tolist())
+    total=int(settings.mgs_total_epochs) if settings.mgs_total_epochs is not None else int(final_epochs)
+    total=max(total,cycles+1)
+    acq_total=max(cycles,min(total-1,int(round(total*settings.mgs_acquisition_fraction))))
+    finish_epochs=total-acq_total
+    epochs=tuple(_distribute_epochs(acq_total,cycles)+[int(finish_epochs)])
+    return cycles,budgets,epochs
 
 
 def prepare_hggs_initial(cohorts,root,cfg,directory,settings,*,device='cpu'):
     state=directory/'_state';state.mkdir(exist_ok=True);path=state/'hggs_gf.json'
-    count=cfg.budgets[0]
-    if count<4:raise ValueError('HGGS GF needs at least four initial training rows')
+    count=hggs_gf_budget(cfg.budgets[-1],settings)
     with np.load(root/f'{cohorts.pool}_inputs.npz',allow_pickle=False) as z:inputs={k:z[k] for k in z.files}
     with np.load(root/f'{cohorts.pool}_split.npz') as z:allowed=z['candidates']
     oracle=LabelOracle(cohorts.source,allowed,state/'hggs_label_access.json',track='B')
@@ -32,7 +66,13 @@ def prepare_hggs_initial(cohorts,root,cfg,directory,settings,*,device='cpu'):
     else:
         rng=np.random.default_rng(child_seed(cfg.seed,'hggs_gf'))
         n=min(len(allowed),count*settings.coarse_multiplier)
-        coarse=np.r_[cohorts.initial_rows,rng.choice(np.setdiff1d(allowed,cohorts.initial_rows),n-count,replace=False)]
+        if n<count:raise ValueError('HGGS coarse pool is smaller than GF retention quota')
+        base_rows=np.asarray(cohorts.initial_rows,dtype=int)
+        if len(base_rows)>=n:
+            coarse=base_rows[:n].copy()
+        else:
+            extra=rng.choice(np.setdiff1d(allowed,base_rows),n-len(base_rows),replace=False)
+            coarse=np.r_[base_rows,extra]
         truth=oracle.scoring_reader(coarse)['data']
         reference=NormalizationStats.fit(inputs['params'][cohorts.initial_rows],oracle.reveal(cohorts.initial_rows)['data'])
         view=input_view(inputs,coarse);physical=np.column_stack((view.params,view.initial))
@@ -43,13 +83,13 @@ def prepare_hggs_initial(cohorts,root,cfg,directory,settings,*,device='cpu'):
         for start in range(0,len(coarse),cfg.prediction_batch_size):
             block=truth[start:start+cfg.prediction_batch_size]
             output[start:start+len(block)]=(reference.targets(block).flatten(1)@projection).numpy()
-        degrees=gradient_degree((physical-physical.mean(0))/scale,output,settings.neighbors)
-        boundary_count=min(count-2,max(2,int(count*settings.boundary_fraction)))
+        degrees=gradient_degree((physical-physical.mean(0))/scale,output,settings.neighbors,metric=settings.gradient_metric)
+        boundary_count=min(count-1,max(2,int(round(count*settings.boundary_fraction))))
         boundary=coarse[np.argsort(-degrees,kind='stable')[:boundary_count]]
         steps=min(settings.global_steps,count-boundary_count)
         additions=np.full(steps,(count-boundary_count)//steps);additions[:(count-boundary_count)%steps]+=1
         budgets=np.r_[boundary_count,boundary_count+np.cumsum(additions)].astype(int).tolist()
-        epochs=[int(cfg.epochs[0])]*len(budgets)
+        epochs=hggs_gf_epochs(len(budgets),cfg.epochs[-1],settings)
         provider=GFProvider(cohorts.source,inputs,coarse,truth,boundary,cfg.prediction_batch_size,device)
         phases=state/'hggs_pilot/phases';phases.mkdir(parents=True,exist_ok=True)
         stages=HGGSStages(provider,budgets,epochs,phases,reference,cohorts.initial_rows,
@@ -73,6 +113,8 @@ def prepare_hggs_initial(cohorts,root,cfg,directory,settings,*,device='cpu'):
         boundary_set=set(map(int,boundary))
         result=dict(gf_version=GF_VERSION,selected_ids=selected,boundary_ids=boundary.tolist(),
             global_residual_ids=[i for i in selected if i not in boundary_set],
+            gf_count=count,boundary_count=int(boundary_count),global_residual_count=int(count-boundary_count),
+            gradient_metric=settings.gradient_metric,gf_budgets=budgets,gf_epochs=epochs,
             normalization_reference_ids=cohorts.initial_rows.tolist(),
             pilot_checkpoint=dict(policy='live_current_model_between_all_GF_stages',final_epoch=int(payload['epoch'])+1,
                 final_sha256=file_sha256(last)),

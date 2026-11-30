@@ -23,17 +23,26 @@ def checkpoint(trainer,path,*,weights_only=False):
 
 
 class GrowingDataset(Dataset):
-    """One shuffled pass per epoch, with raw arrays refreshed only at stages."""
-    def __init__(self,normalization):self.norm=normalization;self.training=None
+    """Shuffled pass per epoch (natural or fixed-steps balanced tiled draws).
+
+    Pre-encodes (x, p, y) once on stage refresh so DataLoader batches perform
+    O(1) tensor slicing instead of repeating log1p/Z-score encoding every step.
+    """
+    def __init__(self,normalization,*,draws=None):
+        self.norm=normalization;self.training=None
+        self.draws=None if draws is None else int(draws)
+        self._x=None;self._p=None;self._y=None
     def refresh(self,training):
         if not len(training.inputs.ids) or not np.isfinite(training.trajectories).all():
             raise ValueError('HGGS needs finite, nonempty queried training data')
         self.training=training
-    def __len__(self):return len(self.training.inputs.ids)
+        self._x,self._p=self.norm.encode(training.inputs.params,training.inputs.initial,training.trajectories.shape[-1])
+        self._y=self.norm.targets(training.trajectories)
+    def __len__(self):return len(self.training.inputs.ids) if self.draws is None else self.draws
     def __getitems__(self,indices):
-        rows=np.asarray(indices,dtype=int);a=self.training
-        x,p=self.norm.encode(a.inputs.params[rows],a.inputs.initial[rows],a.trajectories.shape[-1])
-        y=self.norm.targets(a.trajectories[rows])
+        n=len(self.training.inputs.ids)
+        rows=torch.as_tensor(np.asarray(indices,dtype=np.int64)%n,dtype=torch.long)
+        x=self._x[rows];p=self._p[rows];y=self._y[rows]
         return [dict(x=x[i],p=p[i],y=y[i]) for i in range(len(rows))]
     def __getitem__(self,index):return self.__getitems__([index])[0]
 
@@ -47,16 +56,17 @@ class HGGSStages(Callback):
     rolling the surrogate back to validation-best or duplicating queries.
     """
     def __init__(self,provider,budgets,epochs,directory,reference,reference_ids,
-                 validation,validation_metric,*,keep_phase_weights,resume_path):
+                 validation,validation_metric,*,keep_phase_weights,resume_path,fixed_draws=None):
         self.provider=provider;self.budgets=tuple(map(int,budgets));self.epochs=tuple(map(int,epochs))
         if len(self.budgets)!=len(self.epochs) or min(self.epochs)<1:raise ValueError('HGGS stage schedule mismatch')
         self.ends=np.cumsum(self.epochs);self.directory=Path(directory)
         self.reference=reference;self.reference_ids=list(map(int,reference_ids))
         self.validation=validation;self.validation_metric=validation_metric
         self.keep_phase_weights=keep_phase_weights;self.stage=0;self.best=float('inf');self.best_epoch=None
-        self.resume_path=Path(resume_path)
+        self.resume_path=Path(resume_path);self.fixed_draws=None if fixed_draws is None else int(fixed_draws)
         self.pending=False;self.records=[];self.dataset=None;self.optimizer=None
-        self.identity=fingerprint(dict(budgets=self.budgets,epochs=self.epochs,reference=self.reference_ids))
+        self.identity=fingerprint(dict(budgets=self.budgets,epochs=self.epochs,reference=self.reference_ids,
+                                       fixed_draws=self.fixed_draws))
 
     def adapt_data(self,dm,normalization):
         for key in ('mean_y','std_y','p_mean','p_std','s_c'):
@@ -67,7 +77,8 @@ class HGGSStages(Callback):
             scope='already_revealed_shared_initial_training',count=len(self.reference_ids),
             rows_sha256=fingerprint(self.reference_ids),version='hggs_continuous_v2'))
         dm.set_validation_data(self.validation,metric='normalized_loss' if self.validation_metric=='val_loss_synth' else self.validation_metric)
-        self.dataset=GrowingDataset(normalization);self.dataset.refresh(self.provider.training(self.budgets[self.stage]))
+        self.dataset=GrowingDataset(normalization,draws=self.fixed_draws)
+        self.dataset.refresh(self.provider.training(self.budgets[self.stage]))
         dm.train_dataset_synth=self.dataset;dm.num_workers=0;dm.drop_last_train=False
 
     def phase_dir(self,index=None):return self.directory/f'round_{self.stage if index is None else index:02d}'
@@ -150,14 +161,20 @@ class GFProvider:
     def acquire(self,target,model,norm):
         from budding_yeast_v2.utils.evaluation.checkpoints import Predictor
         from budding_yeast_v2.utils.training.monitoring import evaluation_state
+        from ..baseline.regression import resolve_criterion
         from ..benchmark.runner import input_view
         selected=set(self.rows);remaining=np.asarray([r for r in self.coarse if int(r) not in selected])
         residual=np.empty(len(remaining));predictor=Predictor([model],norm,self.truth.shape[-1],self.device,self.batch_size)
+        criterion=resolve_criterion(predictor)
         with evaluation_state(model):
             for start,prediction in predictor.batches(input_view(self.inputs,remaining)):
                 ids=remaining[start:start+len(prediction)]
                 truth=norm.targets(self.truth[[self.lookup[int(i)] for i in ids]])
-                residual[start:start+len(prediction)]=torch.linalg.vector_norm((prediction-truth).flatten(1),dim=1).numpy()
+                if criterion is not None:
+                    batch_res=criterion.per_sample(prediction,truth).detach().cpu().numpy()
+                else:
+                    batch_res=torch.linalg.vector_norm((prediction-truth).flatten(1),dim=1).numpy()
+                residual[start:start+len(prediction)]=batch_res
         if not np.isfinite(residual).all():raise FloatingPointError('Nonfinite HGGS GF ranking')
         selected=remaining[np.argsort(-residual,kind='stable')[:target-len(self.rows)]]
         self.rows.extend(map(int,selected))
