@@ -11,14 +11,15 @@ from ..contracts import PoolInputs, SamplingResult
 from .regression import criterion_per_sample
 
 
-def select(context, budget, name):
+def distribution(context, clusters=None):
     if context.label_reader is None:
         raise PermissionError('Center-loss sensitivity requires explicit label queries')
     x = np.concatenate((context.pool.params, context.pool.initial), axis=1)
     scale = x.std(0)
     scale[scale < 1e-8] = 1.
     x = ((x - x.mean(0)) / scale).astype(np.float32)
-    clusters = min(128, max(2, int(np.sqrt(len(x)))), len(x))
+    if clusters is None:
+        clusters = min(128, max(2, int(np.sqrt(len(x)))), len(x))
     estimator = KMeans(n_clusters=clusters, random_state=context.seed,
                        n_init=10, max_iter=300).fit(x)
     representatives, distance = [], np.zeros(len(x), dtype=np.float64)
@@ -49,6 +50,16 @@ def select(context, budget, name):
     else:
         probabilities = scores / scores.sum()
         degeneracy = None
+    return probabilities, representatives, dict(holder=holder, center_loss_metric=loss_metric,
+        center_queries=representative_view.ids.tolist(), degeneracy=degeneracy)
+
+
+def select(context, budget, name):
+    probabilities, representatives, details = distribution(context)
+    scores = probabilities
+    holder = details["holder"]
+    loss_metric = details["center_loss_metric"]
+    degeneracy = details["degeneracy"]
     rng = np.random.default_rng(context.seed)
     native = name == 'clustering_sensitivity'
     if native:

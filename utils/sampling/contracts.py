@@ -53,7 +53,7 @@ class SamplingResult:
 
     def validate(self, allowed_ids, budget, *, replacement_slots=False):
         self.ids = np.asarray(self.ids, dtype=np.int64)
-        size_valid = 1 < len(self.ids) <= budget if replacement_slots else len(self.ids) == budget
+        size_valid = 0 < len(self.ids) <= budget if replacement_slots else len(self.ids) == budget
         if (self.ids.ndim != 1 or not size_valid
                 or len(set(map(int, self.ids))) != len(self.ids)
                 or not set(map(int, self.ids)) <= set(map(int, allowed_ids))):

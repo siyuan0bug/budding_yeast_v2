@@ -35,15 +35,28 @@ class GrowingDataset(Dataset):
     def refresh(self,training):
         if not len(training.inputs.ids) or not np.isfinite(training.trajectories).all():
             raise ValueError('HGGS needs finite, nonempty queried training data')
+        self.row_weights = None
         self.training=training
         self._x,self._p=self.norm.encode(training.inputs.params,training.inputs.initial,training.trajectories.shape[-1])
         self._y=self.norm.targets(training.trajectories)
+    def set_weights(self, weights):
+        n = len(self.training.inputs.ids)
+        draws = len(self)
+        if draws < n:
+            raise ValueError('Weighted training needs at least one draw per unique row per epoch')
+        repeats = draws // n + (np.arange(n) < draws % n)
+        self.row_weights = torch.as_tensor(weights * draws / (repeats*n), dtype=torch.float32)
+
     def __len__(self):return len(self.training.inputs.ids) if self.draws is None else self.draws
     def __getitems__(self,indices):
         n=len(self.training.inputs.ids)
         rows=torch.as_tensor(np.asarray(indices,dtype=np.int64)%n,dtype=torch.long)
         x=self._x[rows];p=self._p[rows];y=self._y[rows]
-        return [dict(x=x[i],p=p[i],y=y[i]) for i in range(len(rows))]
+        batch = [dict(x=x[i],p=p[i],y=y[i]) for i in range(len(rows))]
+        if self.row_weights is not None:
+            for item, weight in zip(batch, self.row_weights[rows]):
+                item['sample_weight'] = weight
+        return batch
     def __getitem__(self,index):return self.__getitems__([index])[0]
 
 

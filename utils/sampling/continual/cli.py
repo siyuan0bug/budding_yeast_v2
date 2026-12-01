@@ -33,7 +33,7 @@ def execute(args):
                     method=args.method,
                     pool=args.pool,
                     protocol=str(args.protocol),
-                    workflow='continual_pool_al_wsd_v1',
+                    workflow='continual_rounds_wsd_v2',
                     continual=cfg.__dict__,
                 ),
                 ensure_ascii=False,

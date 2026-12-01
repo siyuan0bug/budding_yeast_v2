@@ -88,8 +88,9 @@ def _commit(directory,domain,store,policy):
     for obsolete in checkpoints[:-2]:obsolete.unlink()
 
 
-def _acquire(target,domain,store,policy,predictor,executor,directory,*,bank_size,query_batch_size,max_attempts_mult):
-    policy.refresh(_view(store,metadata=policy.name in OUR_METHODS),store.array('data'),predictor,target)
+def _acquire(target,domain,store,policy,predictor,executor,directory,*,bank_size,query_batch_size,max_attempts_mult,frozen_feedback=False):
+    if not frozen_feedback:
+        policy.refresh(_view(store,metadata=policy.name in OUR_METHODS),store.array('data'),predictor,target)
     attempts=0;needed=target-store.count;pending=[];last_commit=0
     while store.count+len(pending)<target:
         if attempts>=needed*max_attempts_mult:
@@ -117,6 +118,9 @@ def _acquire(target,domain,store,policy,predictor,executor,directory,*,bank_size
                     _effective_overrides=dict(c.overrides)) for c in candidates))
             ids,diagnostics=policy.select(bank,count)
         chosen=[candidates[i] for i in ids]
+        if frozen_feedback and 'reference_flags' in diagnostics:
+            chosen = [replace(c, metadata=dict(c.metadata, ogas_is_reference=flag))
+                      for c, flag in zip(chosen, diagnostics['reference_flags'], strict=True)]
         for i in ids:domain.consume(signatures[i])
         with (directory/'_state/ode_attempts.jsonl').open('a') as log:
             for candidate in chosen:
@@ -143,7 +147,10 @@ def _acquire(target,domain,store,policy,predictor,executor,directory,*,bank_size
             view=PoolInputs(np.arange(len(successful)),np.asarray([r.params for r in successful]),
                             np.asarray([r.y_init for r in successful]))
             # Feedback uses the model from BEFORE these labels were revealed.
-            policy.observe(view,np.asarray([r.trajectory for r in successful]),predictor)
+            if not frozen_feedback:
+                policy.observe(view,np.asarray([r.trajectory for r in successful]),predictor)
+            elif policy.ogas:
+                policy.reference_flags.extend(r.candidate.metadata['ogas_is_reference'] for r in successful)
             pending.extend(successful)
         if len(pending)>=128 or store.count+len(pending)==target or attempts-last_commit>=128:
             store.append(pending);pending=[]

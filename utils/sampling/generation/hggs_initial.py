@@ -53,6 +53,18 @@ def hggs_mgs_schedule(gf_count,final_budget,final_epochs,settings):
     return cycles,budgets,epochs
 
 
+def boundary_scores(view, truth, reference, settings, seed, batch_size):
+    physical=np.column_stack((view.params,view.initial))
+    scale=physical.std(0);scale[scale<1e-8]=1.
+    dimension=truth.shape[1]*truth.shape[2]
+    projection=gaussian_projection(dimension,min(settings.output_sketch,dimension),seed)
+    output=np.empty((len(view.ids),projection.shape[1]))
+    for start in range(0,len(view.ids),batch_size):
+        block=truth[start:start+batch_size]
+        output[start:start+len(block)]=(reference.targets(block).flatten(1)@projection).numpy()
+    return gradient_degree((physical-physical.mean(0))/scale,output,settings.neighbors,metric=settings.gradient_metric)
+
+
 def prepare_hggs_initial(cohorts,root,cfg,directory,settings,*,device='cpu'):
     state=directory/'_state';state.mkdir(exist_ok=True);path=state/'hggs_gf.json'
     count=hggs_gf_budget(cfg.budgets[-1],settings)
@@ -75,15 +87,7 @@ def prepare_hggs_initial(cohorts,root,cfg,directory,settings,*,device='cpu'):
             coarse=np.r_[base_rows,extra]
         truth=oracle.scoring_reader(coarse)['data']
         reference=NormalizationStats.fit(inputs['params'][cohorts.initial_rows],oracle.reveal(cohorts.initial_rows)['data'])
-        view=input_view(inputs,coarse);physical=np.column_stack((view.params,view.initial))
-        scale=physical.std(0);scale[scale<1e-8]=1.
-        dimension=truth.shape[1]*truth.shape[2]
-        projection=gaussian_projection(dimension,min(settings.output_sketch,dimension),cfg.seed)
-        output=np.empty((len(coarse),projection.shape[1]))
-        for start in range(0,len(coarse),cfg.prediction_batch_size):
-            block=truth[start:start+cfg.prediction_batch_size]
-            output[start:start+len(block)]=(reference.targets(block).flatten(1)@projection).numpy()
-        degrees=gradient_degree((physical-physical.mean(0))/scale,output,settings.neighbors,metric=settings.gradient_metric)
+        degrees=boundary_scores(input_view(inputs,coarse), truth, reference, settings, cfg.seed, cfg.prediction_batch_size)
         boundary_count=min(count-1,max(2,int(round(count*settings.boundary_fraction))))
         boundary=coarse[np.argsort(-degrees,kind='stable')[:boundary_count]]
         steps=min(settings.global_steps,count-boundary_count)
