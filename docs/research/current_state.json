@@ -1,13 +1,30 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-11-29T14:58:00+08:00",
-  "last_updated_by": "Antigravity",
+  "updated_at": "2026-12-01T16:26:05+08:00",
+  "last_updated_by": "Codex",
   "canonical_journal": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/research/journal.md",
   "latest_completed": "R30",
   "active_research": "R31",
-  "latest_status": "r31_unified_continual_wsd_baselines_running",
+  "latest_status": "r31_unified_continual_wsd_baselines_stopped_by_user",
   "latest_result": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/unified_rel_l2_safe_queue/queue_status.json",
   "latest_analysis": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/research/journal.md",
+  "r31_fairness_audit": {
+    "status": "completed_code_and_artifact_review",
+    "journal_anchor": "#r31-训练与标签预算核查2026-11-29codex",
+    "verified_mutation_continual_runs": 27,
+    "author_protocol_review_anchor": "#r31-作者代码对照协议核查2026-11-29codex",
+    "author_protocol_review_status": "completed",
+    "post_10k_audit_status": "completed",
+    "post_10k_main_steps": {"continual": 6320, "HGGS_MGS": 6320, "OGAS": 6320, "PEAKS_including_final_addition": 14406, "Lev": 15800, "OED": 15800},
+    "ogas_fidelity_finding": "The seed 123 run requested 5555 guided proposals and used 1126. Sixteen DDPM candidates per cache refresh cannot serve the nominal mixture under the current refresh interval.",
+    "low_cost_comparison_review": {"status": "read_only_review_completed", "journal_anchor": "#r31-有放回选样与低成本对照2026-11-30codex", "mutation_seeds": [42, 123, 1024], "validation_history_steps": [9480, 15800], "additional_training_started": false},
+    "common_schedule_review": {"status": "implemented_on_master", "initial_training_samples": 2000, "final_training_budget": 10000, "selection_calls": 10, "slots_per_call": 800, "selection_at_round_boundary": true, "primary_checkpoint": "best synthetic validation loss during final training phase (epochs 121–200 on the common schedule)", "last_checkpoint_epoch": 200, "global_best_role": "diagnostic", "reviewer_review_anchor": "#r31-审稿口径与-low-rank-论文对照2026-11-30codex", "primary_question": "selection and generation policies under one training and acquisition schedule", "journal_anchor": "#r31-共同训练时程下的采样策略比较2026-11-30codex"},
+    "confirmed_main_table": {"journal": "journal.md#r31-累计追加主表协议", "retention": "cumulative_append", "updates_between_calls": 948, "terminal_updates": 6320, "primary_updates": 15800, "hggs": {"initial": 2000, "boundary_rounds": [1, 2], "residual_rounds": [3, 4, 5], "mgs_rounds": [6, 7, 8, 9, 10], "slots_per_round": 800, "residual_loss": "active primary FNO per_sample (rel_l2_safe)", "auxiliary_pretraining": false, "implementation": "hggs_gf_mgs on master; hggs_mgs available as MGS-only ablation"}},
+    "common_schedule_implementation": {"branch": "master", "code_commit": "32f5770", "worktree": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2", "batch_preview": "python scripts/launch/run_common_rounds_gpu03.py --dry-run", "launcher": "bash run_sampling_budding.sh continual", "formal_runs_started": 0, "feedback": "Prior complete training cohort only; newly simulated labels released as one batch", "counts": ["training_draw_slots", "unique_training_inputs", "optimizer_steps"], "evidence_directory": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification"},
+    "matched_random_controls_in_r31_queue": ["random_continual"],
+    "result": "The nine continual pool methods share one training and label-budget protocol per primary member. Full experimental costs and data exposure differ across the 17 methods.",
+    "interpretation": "Report primary and all-member optimizer steps, unique labels read, ODE attempts and exposure timing. Attribute differences specifically to selection rules with workflow-matched random controls."
+  },
   "tracked_batch": {
     "id": "r31_unified_rel_l2_safe_gpu03_20261128",
     "tmux_session": "budding_baselines_unified",
@@ -15,25 +32,29 @@
     "status_file": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/unified_rel_l2_safe_queue/queue_status.json",
     "gpus": [0, 1, 2, 3],
     "total_tasks": 102,
-    "snapshot_at": "2026-11-29T14:35:47+08:00",
+    "snapshot_at": "2026-11-30T20:00:30+08:00",
+    "stopped_by_user": true,
+    "stop_reason": "Stopped at user request due to updated experimental setup (see r31_fairness_audit / fair-rounds-r31); 4 concurrent eracs_regression jobs (~14.5 min/epoch gradient scans) had also saturated resource=scoring concurrent_limit=4 and starved ogas/peaks/oed_temporal.",
     "counts_snapshot": {
-      "done": 42,
-      "running": 8,
-      "pending": 51,
+      "done": 67,
+      "done_mutation": 44,
+      "done_lhs": 23,
+      "interrupted": 8,
+      "pending": 26,
       "failed": 1
     },
-    "known_failure_note": "mutation_s42_generate_ogas_async_projected failed due to stale workers=4 config.json from earlier cancelled pilot (seed_123 OGAS runs cleanly); clean and requeue after or alongside current batch."
+    "known_failure_note": "mutation_s42_generate_ogas_async_projected failed due to stale workers=4 config.json from earlier cancelled pilot (seed_123 OGAS completed cleanly)."
   },
-  "tracked_batch_active": true,
-  "pending_confirmation": false,
-  "new_training_started": true,
+  "tracked_batch_active": false,
+  "pending_confirmation": true,
+  "new_training_started": false,
   "next_proposal": {
-    "status": "r31_baseline_queue_in_progress",
-    "action": "Let tmux budding_baselines_unified finish all 102 baseline tasks (mutation & lhs x 3 seeds x 17 official-aligned baselines under rel_l2_safe + R31 Unified 200-epoch Continual WSD), clean & requeue the 1 stale-config OGAS seed_42 failure, compile full 3-seed leaderboard, optionally run retrain_final check on saved stream/dataset.json if needed, then design zero-leakage ours active sampling / online generation algorithms.",
+    "status": "r31_legacy_queue_stopped_awaiting_new_setup",
+    "action": "Old R31 tmux queue budding_baselines_unified stopped cleanly (67/102 completed runs preserved on disk: 44/51 mutation, 23/51 lhs). Await user direction for updated common-schedule / fair-rounds-r31 runs.",
     "document": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/research/journal.md",
-    "scope": "Active GPU 0-3 queue (42/102 done, 8 running, 51 pending, 1 failed); R31 Continual WSD protocol validated via read-only old-ckpt bVRMSE re-evaluation + R30 cross-check (power_continual 0.3525 vs R30 200ep cold-start 0.3509; hggs 2-seed avg 0.3253).",
+    "scope": "No active zsy training/worker processes on GPUs 0-3; r31_fairness_audit and fair-rounds-r31 branch notes preserved.",
     "blocking_questions": [],
-    "probe": "R31_in_progress",
+    "probe": "R31_stopped_at_67_of_102",
     "probe_output": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/unified_rel_l2_safe_queue/queue_status.json"
   },
   "constraints": {
@@ -80,10 +101,16 @@
         "saved_selected_dataset": "stream/dataset.json"
       },
       "one_shot": {
-        "methods": ["lev_input", "low_rank", "clustering_sensitivity", "oed_temporal"],
-        "budget": 10000,
+        "methods": ["lev_input", "low_rank", "clustering_sensitivity"],
+        "budget": "10000 unique inputs for lev_input or 10000 replacement draws for low_rank and clustering_sensitivity; weighted methods have a separate pilot",
         "epochs": 200,
         "lr_schedule": "cosine"
+      },
+      "round_generation": {
+        "methods": ["oed_temporal"],
+        "budgets": [2000, 4000, 6000, 8000, 10000],
+        "epochs": [100, 100, 100, 100, 200],
+        "training": "cold-start at each budget; the OED acquisition posterior is updated from solver outputs"
       },
       "dynamic_and_online_official_aligned": {
         "hggs": "50/50 GF/MGS (10k coarse -> 2k GF-1 boundary K=5 + 3k GF-2 residual 5x600 120ep pilot -> 1 reset -> 10 MGS cycles x 500, 200ep WSD 120+80, fixed_steps_per_epoch=True, retrain_final=False)",

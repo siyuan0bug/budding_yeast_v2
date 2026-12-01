@@ -1,14 +1,18 @@
 # Mutant-aware sampling研究记录：假设、证据与决策
 
-最后整理：2026-11-29。范围：当前可核验报告支持的Budding/FNO采样研究，包含早期ours、2026-11-22至27日的机制探究、统计量控制、R21–R29主动采样/查询合成推进、R30评测体系锁定与零超参Loss终评，以及R31统一200-epoch Continual WSD训练协议、官方基线对齐与`rel_l2_safe`三随机种子基准重建。不是成功方法宣传稿，也不是全部历史运行的逐条日志。
+最后整理：2026-11-30。范围：当前可核验报告支持的Budding/FNO采样研究，包含早期ours、2026-11-22至27日的机制探究、统计量控制、R21–R29主动采样/查询合成推进、R30评测体系锁定与零超参Loss终评，以及R31统一200-epoch Continual WSD训练协议、官方基线对齐与`rel_l2_safe`三随机种子基准重建。不是成功方法宣传稿，也不是全部历史运行的逐条日志。
 
 本记录中的“思考过程”指可审查的研究理由：为什么提出假设、怎样隔离因素、观察到什么、因此保留或停止什么。早期精确执行时间或缺失协议不凭对话补造；日期优先采用原报告日期。详细指标和样本预测不复制到本文，通过证据链接回查。
 
 ## 接手先读：当前快照
 
+正式实现及验证见[主表协议在 master 落地](#r31-主表协议在-master-落地)。当前基线比较以[累计追加主表协议](#r31-累计追加主表协议)为准。下文按日期保留早期方案和已有实验结果。
+
 - 最新进展：**R31 统一 200-epoch Continual WSD 训练协议、官方基线对齐与 `rel_l2_safe` 三 seed 基准重建（进行中，2026-11-28 至 2026-11-29）**——在 R30 锁定三组评测指标与零超参 `rel_l2_safe` 损失后，已完成：① 默认 `BenchmarkConfig.loss='rel_l2_safe'` 及全部损失敏感基线对 `model.criterion.per_sample` 的自动适配；② 将迭代池选基准统一升级为 **200-epoch Continual AL + WSD（Warmup-Stable-Decay）调度**（10 轮×800 从 2k 增至 10k，120 ep 采集稳态 + 80 ep 余弦衰减，0 次权重/优化器重置，固定 `steps_per_epoch=79` 共 15,800 步，全量 90k 候选池，`topk`/`power` 同步 $M=2$ 集成）；③ 按官方论文与官方源码对齐 `HGGS`（50/50 GF/MGS + 10 轮 MGS + `GrowingDataset` 预编码加速）、`OGAS`（`arxiv_v2` 100 步 DDPM + 线程安全确定性 `RatioDiscriminator` + 移除非官方 `ogas_round_projected`）、`ERACS`（NeurIPS 2025 `official_cv` 触发 + `positive=True` OMP）与 `PEAKS`（WSD）；④ 在 `tmux` 会话 `budding_baselines_unified`（GPU 0–3，单卡≤2、总并发≤8、ODE 生成≤2）启动 `mutation` + `lhs` × 3 seeds × 17 基线共 **102 任务**（截至 14:35：**42 已完成 / 8 运行中 / 51 待跑 / 1 失败**，`mutation_s42_generate_ogas_async_projected` 因早期取消试跑残留 `workers=4` 的 `config.json` 触发配置变更保护，非代码 bug）。
 - **R31 期中协议核验结论（2026-11-29）**：已完成全部 31 个旧 `rel_l2_eps0.01`（5 轮冷启动 200 ep）checkpoint 在 126 个 `real_mutants` 上的只读 `bVRMSE` 重评，并与 R30 完整 200 ep 冷启动 `power + rel_l2_safe` 交叉比对：同为 `rel_l2_safe` 下，当前 200-epoch Continual WSD `power` 三 seed 均值 `bVRMSE = 0.3525` 与 R30 完整 200 ep 冷启动 `0.3509` 仅差 `+0.0016`（`MedBV 0.2996 vs 0.2997`，`SixGrp 73.3% vs 70.6%`，`DivMAE 0.283 vs 0.291`）；新 `hggs`（`round_10`）两 seed 均值达 `bVRMSE = 0.3253`（`seed_42: 0.3187 / R²+ 0.8002 / SixGrp 78.6%`）暂列全场第一。**确认当前 200-epoch Continual WSD 协议稳健有效，继续跑完队列**；各实验均已保存 `stream/dataset.json`，如需剥离后期难样本收敛差异可事后按需补跑 `retrain_final`。
 - 最新用户决定（2026-11-27 至 2026-11-29）：冻结现有 100k mutation 池规则不变（不重造池、不做针对 real 分布的配额泄漏）；锁定新评测三组核心指标、零超参 `rel_l2_safe` 损失与统一 200-epoch Continual WSD 基线协议；全量跑完 0–3 卡三 seed 经典 baseline 后，推进零泄漏主动采样/在线生成算法，目标较最强 baseline 提升 `≥10%` 且 `real_mutants` 达标数 `≥110/126`（`bVRMSE <= 0.50`）。
+- R31 的跨范式主表建议见[共同训练时程下的采样策略比较](#r31-共同训练时程下的采样策略比较2026-11-30codex)。统一时程实现、检查点口径和 CPU 验证见[跨方法增量协议实现](#r31-跨方法增量协议实现2026-11-30codex)。
+- R31 在 11 月 30 日补核了有放回选样的实际梯度更新数，并从已有训练日志比较了最后 6,320 步的验证损失。见[有放回选样与低成本对照](#r31-有放回选样与低成本对照2026-11-30codex)。
 - 机器可读状态：[current_state.json](current_state.json)；跨平台入口：[RESEARCH_HANDOFF.md](README.md)。原报告及checkpoint身份优先于聊天摘要。
 - 早期“下一方向已同意”是历史决策，后续R13—R26已执行；不能当作最新运行状态。
 
@@ -620,7 +624,7 @@ R04/R05不读取real或正式holdout标签；R09/R10/R11仅用既定合成反馈
   1. **默认训练损失与全基线自适应**：`BenchmarkConfig.loss` 默认值改为 `'rel_l2_safe'`（[protocol.py](../../utils/sampling/benchmark/protocol.py)），冻结三随机种子协议于 `/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/shared/pool100k_rel_l2_safe/seed_{42,123,1024}/configurations/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e100-100-100-100-200/protocol.json`；所有损失敏感基线（`topk`/`power`、`eracs`、`low_rank`、`clustering_sensitivity`、`residual_topk`、`hggs`、`ogas`、`peaks`）统一自动适配当前激活的 `model.criterion.per_sample`。
   2. **统一 200-epoch Continual AL + WSD 协议（`continual` runner）**：新增 [continual/runner.py](../../utils/sampling/continual/runner.py)（输出目录 `<method>_continual`）并在 [yeast_lit_module.py](../../models/yeast_lit_module.py) 新增 `lr_schedule='wsd'`（线性 warmup → 恒定峰值 `lr=5e-4` → 余弦衰减至 `min_lr=1e-5`）。迭代池选基线（`random`、`power`、`topk`、`lcmd`、`max_dist_pred`、`coreset_ll`、`vessal_penultimate`、`physics_pre`、`bait_ll`）统一执行：**初始 2,000 → 10 轮×800 增至 10,000**，总计 **200 epochs（120 ep 采集稳态 + 80 ep 满量衰减）**、**0 次权重/优化器重置**、固定 `steps_per_epoch = ceil(10000/128) = 79`（总计 **15,800 优化器步**）、全量 90,000 候选池（`candidate_pool_size=None`）、`topk`/`power` 维护同步 $M=2$ 集成成员（主评测取 `member 0`，并另存 `eval_ensemble/`）、默认 `retrain_final=False`（但每项运行均落盘 `stream/dataset.json`，支持事后按需复用做 `retrain_final`）。
   3. **One-shot 与在线/生成式官方基线对齐**：
-     - **One-shot（`lev_input`、`low_rank`、`clustering_sensitivity`、`oed_temporal`）**：一次性选出 10,000 样本，使用相同 `rel_l2_safe` 从头训 200 epochs 余弦调度；
+     - **One-shot（`lev_input`、`low_rank`、`clustering_sensitivity`）**：最终选集使用 `rel_l2_safe` 冷启动训练 200 epochs、余弦调度。`lev_input` 选 10,000 个唯一输入；另两项先训练 2,000 样本的 pilot，再有放回抽取 10,000 次，合并重复行并保留权重。`oed_temporal` 走生成 runner 的五轮冷启动；其 OED 策略用仿真轨迹更新后验。
      - **HGGS（`hggs`）**：对齐官方 50/50 GF/MGS 分割（`10,000` coarse → `2,000` GF-1 边界 [$K=5$，官方非平方 `l2_ratio`] + `3,000` GF-2 残差 [5 步×600，120 ep pilot] → 1 次重置 → 10 轮 MGS×500 [6:4 crossover:mutation]，200 ep WSD [120 acq + 80 finish]，`fixed_steps_per_epoch=True`，`retrain_final=False`）；优化 `GrowingDataset.refresh()` 阶段预编码 `(x, p, y)` 实现 20–30× 提速；
      - **OGAS（`ogas`）**：对齐官方 `arxiv_v2`（100 步 DDPM/采样、`lr=2e-4`、`exploration=0.3`、`capacity=6000`、`ema_decay=0.7`、`width=512`、线程安全 generator-seeded `RatioDiscriminator` dropout=0.1、动态 `[min_loss, max_loss]` 条件化、逐步 `x0` 截断与一致 `eps` 重算、确定性速率限制器、WSD、`retrain_final=False`）；移除非官方 `ogas_round_projected`；
      - **ERACS（`eracs_regression`）与 PEAKS（`peaks`）**：ERACS 对齐 NeurIPS 2025 官方 `official_cv` 触发条件与 `positive=True` 非归一化 OMP；两者统一采用 200 ep WSD（120 acq + 80 decay）、固定 `steps_per_epoch`、`retrain_final=False`。
@@ -642,3 +646,150 @@ R04/R05不读取real或正式holdout标签；R09/R10/R11仅用既定合成反馈
   - 确认 R31 的 **200-epoch Continual WSD + `rel_l2_safe`** 协议稳健有效，不中断正在运行的 102 任务队列；
   - 队列跑完后：① 清理并补跑 1 项失败的 `mutation_s42_generate_ogas_async_projected`；② 生成 `mutation` 与 `lhs` 完整 17 基线三 seed 汇总报告并写入 `evidence_manifest.json`；③ 视各方法终榜差异决定是否对 `stream/dataset.json` 补跑 `retrain_final` 辅助消融；④ 基于新三 seed 主榜单（尤其参考 `hggs 0.3253` 与 `power 0.3525` 的差距机制）开展零泄漏 `ours` 主动采样/在线生成算法突破。
 - **证据**：[多卡调度脚本](../../scripts/launch/run_unified_baselines_gpu03.py)、[实时队列状态](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/unified_rel_l2_safe_queue/queue_status.json)、[seed_42 冻结协议](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/shared/pool100k_rel_l2_safe/seed_42/configurations/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e100-100-100-100-200/protocol.json)、[seed_123 冻结协议](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/shared/pool100k_rel_l2_safe/seed_123/configurations/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e100-100-100-100-200/protocol.json)、[seed_1024 冻结协议](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/shared/pool100k_rel_l2_safe/seed_1024/configurations/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e100-100-100-100-200/protocol.json)。
+
+#### R31 训练与标签预算核查（2026-11-29，Codex）
+
+- 核对实际队列入口、暂存区代码与已完成运行产物。同一池、同一 seed 下，九个 `continual` 池选方法共享初始 2,000、分割、冻结归一化、训练节奏及成员 0 初始种子。mutation 池 27 项已完成，每成员均为 15,800 步，访问 10,000 个训练侧标签。`power` 与 `topk` 各训练两个成员，FNO 合计 31,600 步。选择从各阶段的最新权重出发，主评测使用成员 0 的全程合成验证最优权重。
+- HGGS 的 mutation seed 42/123 均用 10,000 个 GF 粗池标签、5,000 个新仿真轨迹，最终保留 10,000 条。GF 预训练 3,340 步，MGS 15,800 步，合计 19,140 步，评估末阶段验证最优。PEAKS seed 42 在第 1,395 次更新时已达到完整 10,000 条，训练共 15,800 步，访问 70,826 个标签。ERACS 从第一个 epoch 起训练 10,000 条，第一次 OMP 就访问 90,000 个标签，衰减期仍允许重选。`low_rank` 和 `clustering_sensitivity` 各有 1,600 步 pilot，主训步数随唯一行数变化。OED seed 42 的五轮训练合计 31,600 步，其中末轮 15,800 步。
+- OGAS 的 mutation seed 123 完成 15,800 次 FNO 更新与 8,000 次新 ODE 查询。1,126 次使用 DDPM 候选，2,445 次来自主动探索，4,429 次因生成器未就绪回退至随机候选。该比例应与结果一同报告。其 200-epoch WSD、共享 2k 起始与后台 CPU 生成器属于本任务适配。原论文主实验采用相同的仿真预算、速度限制、每成员 18k 更新和双成员评估。ERACS 补充源码证实 CV 阈值与连续四次触发规则，同时使用 per-batch 梯度度量；本项目使用单轨迹梯度 sketch。
+- 比较口径以本次核查为准。九个池选方法支持固定主模型更新与标签预算的比较；跨入口结果支持各自端到端预算下的方法比较。若要估计选样规则本身的作用，应与同流程随机对照比较，并单列所有代理模型更新、唯一标签读取、仿真尝试与实际训练暴露。本次核查没有启动正式训练，R31 队列继续按原配置执行。
+- R30 的 Power 冷启动探针复用旧选集并用完整 10k 拟合归一化。R31 重做采样，使用损失感知分歧和初始 2k 归一化。两版分数接近只支持端到端结果相近。默认 `run_sampling_budding.sh batch` 仍派发 `run` 冷启动任务，复现 R31 应显式使用队列中的相应 CLI 入口。
+- 在 14:35 队列快照中，42 个已完成运行的 `sources` 哈希均和本次审阅的源码一致。六个相关测试文件共 79 项通过，仓库审计通过。快照中的正式运行证据主要来自 mutation 池，LHS 仍需等待正式结果。
+
+#### R31 作者代码对照协议核查（2026-11-29，Codex）
+
+沿作者发布的入口、配置、训练循环和各论文实验小节核对，并用这些对照设计复查 R31。
+
+| 作者实验 | 怎样接入对照和控制预算 |
+|---|---|
+| AL4PDE | Random、PoolRandom、LCMD、BAIT、Power、TopK 等用同一轮次训练入口。按 seed、轮次、训练或采集阶段派生随机流。示例配置每轮冷启动 500 epoch。Power、TopK 使用双成员，其他默认单成员；常用非同步训练配置末轮只训成员 0。`run_al_time.py` 分开训练并记录采集模型和评估模型。 |
+| BMDAL | 随机、LCMD、MaxDist、BAIT 等共享划分、初始集、采集预算及拟合函数，默认 `256 + 16×256`。`NN_random` 走同一增量循环，代码另有一次性随机分支。轮次敏感性实验保持新增总量 4,096，改变采集批量与次数。成员数是配置变量，计时划分每卡只调度一项。 |
+| VeSSAL | Random、StreamRandom、LeastConfidence、BADGE、CoreSet 和 VeSSAL 共用 `nStart/nQuery/nEnd` 与按轮训练入口。可按流片段限制候选范围。各轮重置权重，再训练到同一准确率门槛，实际更新数随方法变化。 |
+| OGAS | Uniform、Sobol、Breed 与移植到在线循环的 SBAL/TopK 走共同仿真和训练基础设施。默认 10,000 仿真、每完成一个仿真约 1.8 次更新，在线对照默认双成员，成员共享 batch。SBAL 适配每约 1,000 个完成仿真刷新一批 5,000 个新候选，仓库 `sbal_topk` 配置带 `top_k_ratio=0.7`。与 Breed 对比时，论文匹配更新周期、混合比例和损失反馈。 |
+| PEAKS | Random、RandomBalanced、Embedding、Error、Uncertainty、GradNorm 等接入同一个 trainer。候选流独立 RNG、同 seed 初始集，初始、在线和微调阶段共用一个更新额度 `U`，达到选集大小后用剩余额度微调。 |
+| HGGS | WRS、US-S、US-P、VeSSAL、IS 等迁入共同的 MLP/Adam 入口。HSECC 示例共享 seed、10k 最终容量参数、全批大小、每周期 epoch 上限，分支仍可因早停走不同步数。论文另外按 `最终留存 / 初始及新增样本` 报告采样效率，用于区分留存量与标签成本。 |
+| ERACS | NeurIPS 正文中的 Random、CRAIG、Glister、GradMatch 每 20 epoch 重选，ERACS 与 CREST 自适应。共享 backbone、训练设置和 coreset 比例；Full 为全量参考。作者补充源码有共用训练入口和 Random/Full 分支，验证了 CV 触发；换集次数是算法结果。 |
+| Lev、DiSF、DSIR、DeepCore、CORDS、DISTIL、CREST | Lev 源码内 Random 与 Lev 走共同选集比例和索引输出；论文比较 Random、DSIR、DiSF、Density 时固定 60B token、28,610 次下游更新。DiSF 与 DSIR 的训练脚本也有步数上限。DeepCore 先调用不同选择器再统一训练子集，DISTIL 用同轮次驱动，CORDS 共享训练框架，CREST 的随机子集与其 coreset 采用同一比例参数。 |
+
+- Physics-PRE 论文使用 AL4PDE 的 PoolRandom 和 LCMD 对照，五个 seed，另有公开 CP-PRE 残差示例。CP-PRE 的 `Advection_AL_Joint.py` 在 CP、PRE、RAND 分支分别加载同一初始权重，但分支循环内把新样本追加到外层 `u_sol_train`，下一分支会继承前一分支的数据。这个本地示例的训练循环不能作为短文对照公平性的证据。Low-Rank、Clustering Sensitivity 和 Xu OED 的实验协议根据论文核对，当前参考库未找到对应完整作者训练入口。OED 论文先以仿真反馈完成数据生成，再比较同数据预算的下游模型。
+- 对 R31 的直接判断。九项 `continual` 符合共同分割和主模型更新的池选比较，双成员成本应单列。如果要比较 HGGS 和普通池选的采样效率，HGGS 已完成的 mutation 运行留存率为 `10k / 15k = 2/3`，应明确其 GF 预训练与标签先验。Lev、Low-Rank、Clustering Sensitivity 和 OED 的最终数据集质量可按 DeepCore/Lev 的做法，使用统一的下游训练；权重、重复抽取、唯一训练和标签读取成本均保留记录。
+- 当前 17 项队列只有 `random_continual`。按 OGAS 和 PEAKS 的作者对照设计，最直接的增补是 `random_async` 与 `random_stream`。前者同在线 WSD、模型数、ODE 并发与进度限制，并比较已完成仿真数相对于训练更新数的轨迹。后者已匹配训练步数和新增样本节奏，候选抽取当前与 PEAKS 参考样本抽取共享 RNG，需核对一致的候选流和扫描预算后才能进行流条件对照。ERACS 的 `random_dynamic` 默认每五轮替换，适合做定时替换对照；估计 CV 触发的贡献时还需相同 OMP 的定时重选版本，并对齐重选次数。已完成任务的墙钟耗时受同卡并发影响，作为固定资源效率证据前应复测。
+- 本次完成源码和运行产物核查。R31 正式队列继续采用原配置，后续对照方案未进入执行。
+
+#### R31 达到最终样本量后的训练预算与 OGAS 候选供给（2026-11-29，Codex）
+
+- 核查口径是最后一个新样本成为可训练数据后，在固定最终选集上的更新步数。按 15:49 队列快照和已完成产物，九项 continual、HGGS 的 MGS、OGAS 均在第 120 个 epoch 结束时达到 10k，随后 80 epoch、6,320 步。PEAKS 默认先训 `5×79=395` 步，再每步加 8 条，两个已完成的 mutation seed 均在第 1,395 次更新纳入最后一批，包含该步约 14,406 步处于完整 10k。Lev 使用最终 10k 冷启动训练 200 epoch，OED 在第五轮以最终 10k 冷启动训练 200 epoch，两者实际末段均 15,800 步。Low-Rank 和 Clustering Sensitivity 的 10k 是有放回抽样次数，合并重复后的最终加权集训练 200 epoch。ERACS 从第一轮开始维持 10k 容量，固定最终选集后的步数取决于最后一次重选，当时正式任务仍运行中。
+- PEAKS 原论文 §5/B.2/B.6 将 Random、EL2N、GraNd、置信度、embedding 等方法置于同一个流式训练流程，匹配初始步数、每步新增数与总更新额度。其对照表未纳入 LCMD、Power 或本项目的 `random_continual`，作者明确排除了需要全池信息或额外模型的候选方法。作者仓库的 CIFAR100 10k 示例配置 `m=1000`、`delta=8`、初始 100 步、总 2,000 步，按源码最后补齐后约剩 776 步。附录 B.3 用可见候选集合的 Jaccard 约 0.87–0.90 检查流式对照。AL4PDE 与 BMDAL 则用相同最后一轮预算对最终累计集执行冷启动再训练。ERACS 比较固定容量与总训练设置，换集时机属于方法行为。OGAS 使用在线仿真/更新比和总更新额度，无固定长度的末端全量阶段。Lev、OED 等先构造最终训练集，再用固定训练预算比较下游模型。
+- HGGS 的 GF 阶段先挑 2k 边界样本，在剩余粗池上用当前 FNO 的轨迹误差分五次补入 600 条，得到 MGS 的 5k 起始集。GF 预训练 120 epoch、3,340 步，只转交样本，MGS 新建 FNO、AdamW 和调度器。MGS 训练 200 epoch，其中 120 epoch 分十次增加 500 条，末段和 continual 同为 80 epoch、6,320 步。官方 HSECC 脚本对 HGGS、US-S、US-P、WRS、VeSSAL 设置相同的目标容量、全批训练与每轮 3,000 epoch 上限。HGGS 的 GF 和 MGS 使用独立模型，MGS 在最后一次追加后继续跑通常的一轮，按验证结果可早停；全流程与静态对照的实际更新数可以不同。当前公平性判断按用户要求以最终训练曝光与更新预算为主，标签可见量保留为说明。
+- OGAS 严格比对作者仓库及其固定 Melissa 子模块 `be91967`。作者配置的 DDPM 比例从 0 经四档到 70%，随重采样批次完成推进，每次重采样调用 DDPM 生成 `floor(批大小×比例)` 条，再随机补余量并打乱。该比例是每次重采样的目标，已查论文和发布仓库未提供可核实的全程实际引导率。Budding mutation seed 123 的实际原始记录为请求引导 5,555 条，成功引导 1,126 条，另有 4,429 条因就绪缓存供给不足而随机填补，以及 2,445 条主动探索。两名求解 worker 对应的候选缓存每次只生产 `2×8=16` 条，约每完成 80 条新仿真刷新一次，70% 档位同期约需 56 条。日志 104 次已完成生产的全部候选至多 1,664 条，即使无丢弃也满足不了请求；代码还先按总查询数出队，再计算引导槽位，可能浪费未使用候选。该次运行的 14.1% 是本地供给机制偏离作者实现的结果。审计未改变运行代码和队列。
+
+#### R31 有放回选样与低成本对照（2026-11-30，Codex）
+
+1. Low-Rank 的 coreset 实验给 Uniform 和敏感度采样相同的有放回抽取次数，按各自的提议概率赋权。Clustering Sensitivity 论文也区分普通 Random 和排重的 Random-deduped。本地参考目录中这两项以论文为依据。R31 两种方法在选样阶段保存重复次数，并把它与逆概率权重合并到每个唯一行的损失上。mutation seed 42 的 10,000 次抽取产生 8,874 和 9,120 个唯一行，200 个主训 epoch 实际分别更新 14,000 和 14,400 步。保存的 `_state/one_shot.json` 与 `rounds/round_04/history.csv` 可复核。建议后续需要同主模型算力比较时保留原权重，在唯一行上均匀轮转，固定 batch、主模型更新数与按步学习率，并记录抽取次数、唯一 ID、主模型与辅助更新数。[Low-Rank 论文](https://proceedings.mlr.press/v306/cohen-addad26a.html) · [Clustering Sensitivity §5.2](https://proceedings.mlr.press/v235/axiotis24a.html)
+2. 按既定采集截止和训练结束两个时点读取各运行的 `stream/history.csv`。对 mutation 的 42、123、1024 三个 seed，取 `val_loss_synth` 算术平均。第 120 epoch（9,480 步）和第 200 epoch（15,800 步）的均值依次为 PEAKS 0.11231、0.10420，LCMD 0.11505、0.10487，Random continual 0.11602、0.10408。前两者差距从 0.00274 缩至 0.00067。末段均在各自完整集合上更新 6,320 步，继承的权重、此前训练的数据及两入口的初始化随机流有差异。这是固定时点的合成验证诊断，不能据此把差距归因于提前到达 10k，也不能用来挑选真实测试成绩。
+3. 优先复用九项 continual 现有的共享采集节奏和主模型预算，只在论文所需的机制比较中增设同流程随机对照。PEAKS 可先用已有 random_stream 控制到数时机及更新数，严格控制候选机会需独立的候选随机流或可复核的候选序列；OGAS 的作者对照需先解决 DDPM 实际供给偏差。两种一次性加权方法可在同一未来固定步数协议下共用一次均匀有放回对照（每池、每 seed 一次）。全套终集冷启动仅是研究终集单独训练价值时的一种实验设计。以上均为建议，本次只读核查未启动训练。
+
+#### R31 共同训练时程下的采样策略比较（2026-11-30，Codex）
+
+用户关心同一训练机会下的采样策略优劣。此前推荐的同流程随机对照能估计策略相对各自 Random 的收益，跨流程差值仍混入采样时机和反馈频率。主比较建议改为共用 R31 continual 的样本增长与主模型更新时程，原版端到端结果用于衡量适配的影响。
+
+- 作者先例。VeSSAL 的 run.py 将流式 VeSSAL、BADGE、CoreSet 与 Random 接入相同的 nStart、nQuery、nEnd 和 query/train 循环。AL4PDE 与 BMDAL 的查询轮次由任务配置提供。OGAS §5.2 把 AL4PDE 池选方法迁入在线框架，每完成 1,000 次仿真暂停并从 5,000 个新候选选出 1,000 个。与 Breed 比较时作者进一步匹配刷新周期、混合比例与损失信号。PEAKS 的每次接受、构建新旧混合 batch、更新模型三步相连。HGGS 的 GF 决定正式训练起始集合，作者代码随后重建网络及优化器。
+- 建议的增量主表。每个池、每个 seed 共用同一批 2,000 个 ID、初始化、归一化、训练器和按步学习率。第 948、1,896 至 9,480 次更新后分别新增 800 条，下一步起生效，固定 10k 后再训练 6,320 步，共 15,800 步。采样使用轮末当前模型。主指标和合成验证选模按同一规则，预测用成员 0。记录采样用的额外模型/计算以及数据来源。PEAKS 可保留流式分位接受规则，用轮末固定模型攒够 800；HGGS 可在共同 2k 上仅比较 MGS，再用完整 GF+MGS 评估端到端；OGAS 可固定每轮已有反馈训练 DDPM、按计划产生 800 个合法仿真并统一释放，关闭轮内新标签反馈，此项为轮式生成适配。池选和自由生成在各自合法域中运行，算法之间的差异仍含候选来源。排名结论限于共同协议。
+- 固定容量组。Lev、Low-Rank、Clustering Sensitivity 均可从正式主模型的第一步起使用最终选集，统一主模型更新数，保留 10k 有放回抽取的重复次数和重要性权重。ERACS 同为固定容量，但可在训练中替换，应标出累计参与训练的轨迹和换集次数。OED 按仿真反馈构建数据，若报告终集下游成绩可使用末轮模型，先核对具体训练契约。若研究同一递增时程下的一次性选样，可共用 2k 后预选剩余 8k，以独立预定顺序分十次释放并保留权重；有放回方法还须给公共初始样本与其余加权抽取规定相应训练目标。此项改变原始选样预算和分布，可作为适配实验。
+- 九项 continual 在协议完全匹配时可复用。优先把要支撑论文主张的跨范式方法接到同一训练器，并逐轮核对可训练样本数、更新数和轮内反馈时点。本次仅提出修改建议。
+
+#### R31 初始与最终预算确认及一次性选集原文复核（2026-11-30，Codex）
+
+用户确认增量主表采用同一批 2,000 个初始 ID、十轮各追加 800 条、最终 10,000 条及上一节的主模型时程。现有 continual 已使用这两个预算端点。记录该决定与其他入口完成适配是两件事。
+
+Lev 在局部候选上迭代更新 Gram 矩阵、屏蔽已选索引，再导出固定索引供预训练。Low-Rank 的 coreset 实验按固定提议概率独立有放回抽取并赋权，LLM 实验在选定比例的数据上微调。Clustering Sensitivity 的翻译实验预先选择子集，图像分类 §5.2.2 与附录 C.1 则保留随机初始 20%、聚类代表 20%，其余 60% 按估计损失抽取，随后在合并集合上训练。本项目 Budding 的两种加权入口均以 2k 作 pilot，再从全部候选抽 10k 次，初始 ID 与聚类代表没有必保条件。原生有放回结果须同时记抽取数和唯一 ID 数。
+
+OGAS §5.2 / B.4 按参数提案来源区分池选和 query synthesis；每轮重新产生候选池的 SBAL 仍属池选。HGGS 论文对同一不确定性规则区分 US-P 与 US-S，并以 GF 筛已有点、MGS 构造参数。Budding 的生成端将目标投影到新生成的合法候选中再求解，候选库区别于冻结训练池。
+
+#### R31 逐轮调用的算法一致性（2026-11-30，Codex）
+
+用户明确统一增量基准的调用节点和每轮名额，修订前文预选 8k 再释放的建议。Low-Rank 主表建议在十个节点各冻结当前 FNO，按其梯度表征运行一次论文 Algorithm 2 的低秩评分、归一化、有放回抽样与逆概率加权，每次 800 个名额。合并各轮重复 ID 时应按每次抽取时的概率累加贡献，公共初始 2k 独立计入。十轮反馈为酵母训练适配，原文的单次 coreset 保证不能直接转用于累计训练过程；额外全池重评分成本应记录。Lev 使用固定输入表征和分块计划，在原内部小步之间保留块内状态与必要的未交付索引，到 800 个交付名额时暂停。相同输入和随机状态下可通过对比十批拼接与同配置单次选择来验收。当前酵母实现还含块配额取整、尾块及块随机种子适配。Clustering Sensitivity 保留已认可的初始 2k 及十轮各 200 个代表名额和 600 个敏感度名额。本次核查与设计均未启动训练。
+
+#### R31 审稿口径与 Low-Rank 论文对照（2026-11-30，Codex）
+
+用户认可共用 2k 起始、十次等时点调用、每次 800 个名额、主模型 15,800 步。Low-Rank §4.1 使用相同 coreset 预算、100 次独立试验及相同下游逻辑回归超参。Uniform 有放回均匀抽样并赋 n/s 权重，聚类直接选择中心代表并用簇大小赋权，Low-Rank 按敏感度抽取并赋逆概率权重。图 1b 用全训练集拟合初始模型计算敏感度损失。§4.2 各选择器共用子集比例与下游微调设置，Full 是全数据参考。相同预算下的下游比较有依据，各策略的选样信息、计算及调参机会仍有差别。论文没有执行本项目的十轮 FNO 反馈实验。
+
+对 R31 主表的补充建议涉及每轮可用反馈与候选来源、有放回名额与唯一 ID、主模型及辅助计算分账、统一选模窗口与主指标、按相同 seed 报配对差值。只有推广到不同采样频率也成立的主张才额外需要变换时程的敏感性试验。本次仅核查论文与现行代码。
+
+#### R31 最终训练阶段选模与采样信息（2026-11-30，Codex）
+
+用户指定正式主成绩使用达到最终预算后训练阶段的合成验证最优主 FNO。统一时程按一基 epoch 121–200 选模，记录全局最优 epoch 作为诊断，并可报告第 200 个 epoch 的最终权重。11 月 30 日只读检查九项 continual 的完整 completion.json、stream/history.csv 和权重文件存在性，按 val_loss_synth 重算第一次出现的全局和末段最小值。mutation 27 次全部一致（epoch 192–200），lhs 已完成的 17 次也全部一致（124–168）。其余方法未纳入该核查。主训练的超参和选模口径共用，辅助模型或生成器开销单列，算法特有参数优先按作者设置并披露适配。
+
+候选真值权限依据各作者评分函数，区分训练侧已有标签、过去仿真的标签以及本轮刚获得的轨迹。AL4PDE 批选在批次确定后仿真；HGGS MGS 以已有残差提出一批、追加并训练。PEAKS 原版有选后立即更新，OGAS 原版按异步刷新使用已完成仿真，Xu OED 原版逐观测更新后验。主表建议把新仿真反馈限制在下一轮开放，对原生即时反馈的方法标为轮式适配。已有候选标签按论文允许用于评分，不能提前用于本轮主 FNO 梯度更新。Low-Rank §4.1 在相同名额下对照有放回抽样和聚类代表；HGGS 的 IS.py 从初始 ID 有放回抽取等长索引作为下一 epoch 训练数据；Axiotis 等 §5.2.1 另列 Random-deduped。主表报告抽取名额和唯一轨迹数并保留原生重复与权重。
+
+#### R31 跨方法增量协议实现（2026-11-30，Codex）
+
+**研究问题。** 同一来源池和 seed 下，各采样器在相同的主模型训练机会和数据开放时点，选出或生成的样本能否改善单个 FNO 的预测？R31 既有队列继续记录原流程。共同协议实现位于 Git 分支 `fair-rounds-r31`，代码提交 `96b7412` 和 `c882269`。为保护在跑队列的源码身份，开发和验收在[单独工作树](/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/fair-rounds/budding_yeast_v2)进行。仓库在其他位置检出时可按分支和提交定位。
+
+**统一预算。** 同一批 2,000 个源 ID、相同初始主 FNO、冻结初始归一化、batch 128 和 WSD 时程。每 948 步调用采样器一次，800 个名额整批生效。主模型连续训练十轮取满 10,000 个名额后，再训练 6,320 步，总计 15,800 步。主成绩取 epoch 121–200 中合成验证指标最优的成员 0。保留整个过程的验证最优和最后一次更新的权重。默认关闭选后冷启动重训。
+
+**轮内信息。** 每轮提案使用上一阶段全部已开放的训练数据及轮末模型。已有训练侧候选标签只在相应评分函数获准时读取。轮内可比较候选、排除重复、维护分位数与 Gram 矩阵。新 ODE 轨迹仅缓存并计费，整批交付后进入训练，下一次采样才能吸收。本轮中途恢复时继续使用已保存的后验或生成器。连续分两批求解的 OED 试验中，训练集从 4 增至 8 的两个提案批均只用 4 个观测，从 8 增至 12 的两个批均用 8 个观测。LHS 中断恢复也核验了同一约束。
+
+**有放回名额。** Low-Rank 每轮按该轮分布抽样，Clustering Sensitivity 每轮含代表和敏感度两类名额。相同 ID 每次占一个名额，训练快照合并时累加各次权重。每轮记录原始名额与贡献，并校正固定步数训练中行被重复铺排的次数。结果表并列名额、唯一训练轨迹和主更新数。强制八次抽到同一 ID 的 CPU 测试得到 12 个名额、5 条唯一轨迹和 12 次主更新，主选模取 epoch 3，全局最优为 epoch 1。
+
+**与作者流程的关系。** 池选沿用各自的选择器。Lev 延续分块选择状态。Low-Rank 的逐轮梯度重评分是本课题适配。Clustering Sensitivity 保留公共 2k，按十轮各 200 个代表和 600 个有放回名额交付。PEAKS 用冻结模型做流式分位筛选；HGGS 的共同起点版本只比较 MGS，完整 GF+MGS 仍由原生入口运行。ERACS 此处只比较增量非负 OMP。OGAS 的 v2 条件 DDPM 与随机探索同步供给，每轮记录引导成功数和辅助更新。轮式版本沿用作者 active_sampling.py 中的 model_dim=1024、nn_updates=100、100 个扩散时间步和 batch=128。条件信号沿用当前训练损失，原作者按已完成仿真推进的刷新时钟改为本课题轮界。OED 的后验只在两轮之间更新。池选与合法域内新参数仿真的信息来源和计算量分别列账。详细方法 ID、入口和产物见工作树的 `docs/2_ACTIVE_LEARNING_GUIDE.md`。
+
+**证据和结论边界。** 正式 seed 42 冻结配置已核对，两个池的 17 个基线及额外随机生成对照共 36 次 CLI dry-run。小规模 CPU 实验覆盖真实 FNO 训练、生成求解、恢复、重复抽取和选模。已有运行的模型分数仍归属各自原协议。当前没有共同协议的正式三 seed 精度排名。
+
+扩展回归测试中 3 个既有五联图注释断言失败（图上没有测试期待的文字）；在原工作区独立复现同样 3 项。该问题涉及图注，检查点规则已用全局最优早于末段最优的用例独立验证。
+
+统一协议测试完整运行 19 项通过。按作者配置校正 OGAS 辅助网络后，另行通过正式参数检查和含实际 DDPM 提案的缩小端到端测试，共覆盖 20 个不同的统一协议测试。两个生成端到端测试使用缩小配置；正式酵母数据上的效果仍待验证。验证日志与逐批观测见[验证记录](/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/fair-rounds/verification)。
+
+## R31 累计追加主表协议
+
+**研究问题**　在同一来源池和随机种子下，给每种方法相同的起点、十次采样机会和主模型更新预算，比较它选出或生成的轨迹对单个 FNO 泛化的影响。分别报告 mutation 和 LHS 池，在 42、123、1024 三个 seed 内配对比较。各方法第 1 轮以后自然会选出不同的样本。
+
+### 共同训练时程
+
+| 阶段 | 可用于训练的名额 | 主 FNO 的操作 |
+|---|---:|---|
+| 起步 | 2,000 | 同一池和 seed 共用随机初始 ID、主 FNO 初始权重和初始集拟合的归一化统计。 |
+| 第 1–10 轮 | 每次从现有训练集累计追加 800 | 在当前训练集上先更新 948 步，再调用采样器一次。全部 800 个名额从下一步起开放，历史名额全部保留。 |
+| 满额训练 | 10,000 | 第 9,480 步结束后拿满预算，第 9,481–15,800 步在最终训练集上完成 6,320 次更新。 |
+
+主 FNO 使用相同的 batch 128、每 epoch 79 次更新、连续 AdamW、WSD 学习率和 `rel_l2_safe`。前 120 个 epoch 每 12 个 epoch 追加一次，最后 80 个 epoch 收尾，默认全程只训练一次。主成绩取成员 0 在第 121–200 个 epoch 的来源池合成验证损失最优权重，同时记录全程验证最优 epoch 和第 200 个 epoch 的最终权重。真实突变体与测试集只作评测。
+
+### 一轮内可用的信息与计数
+
+每轮开始采样时冻结当前模型，以此前整批开放的训练集为依据。本轮新仿真的第一条轨迹和最后一条轨迹同时进入训练，最早在下一轮指导提案。允许算法在批内利用输入几何、候选间多样性和已有评分决定其余名额。需要训练侧候选真值的评分按方法开放并记账。标签读取量、实际求解量和下游训练名额分别报告。
+
+每次有放回抽取占一个名额。重复 ID 保留当次抽样的权重和次数，合并为唯一轨迹训练时累加贡献。各方法按相同步数更新主模型。主表并列最终名额、唯一训练轨迹、主 FNO 更新数及验证选模所在 epoch；另报辅助模型更新、采样耗时、ODE 尝试与失败数，OGAS 另报实际引导成功比例。
+
+### 各采样器如何交付 800 个名额
+
+| 方法 | 共同协议中的选择规则 |
+|---|---|
+| Random、LCMD、MaxDist、CoreSet、BAIT、TopK、Power、Physics-PRE、VeSSAL | 在训练侧候选池中沿用各自的随机、距离、梯度几何、不确定性、物理残差或流式接受规则。TopK、Power 的额外集成成员用于评分，辅助更新另计。 |
+| Lev | 使用固定输入特征，跨轮延续分块、已选 ID 和 Gram 更新，按顺序交付下一批。 |
+| Low-Rank | 每轮依据当前主模型和训练侧候选真值重算梯度敏感度，有放回抽 800 次，按各次抽中当轮的概率计权。 |
+| Clustering Sensitivity | 公共随机 2,000 条先训练并保留。首轮采样确定另外 2,000 个聚类代表，读取其真值估计各簇损失；十轮各交付 200 个代表和按固定敏感度分布有放回抽出的 600 个名额。 |
+| PEAKS（轮式回归适配） | 从轮初训练集取参考，在冻结模型上计算候选梯度影响，按流式分位数接受至 800，记录扫描量。 |
+| ERACS-OMP（增量适配） | 用非负 OMP 从剩余候选中选 800 条永久追加。作者流程中的动态触发与固定容量重选作为原生流程单列。 |
+| OGAS（轮式）、OED（轮式）、随机生成对照 | 在同一合法生成域提出参数并求解。OGAS 每个轮界训练条件 DDPM，结合引导和随机探索；OED 在轮界吸收上一轮观测，同轮求解期间冻结后验。随机生成提供同域对照。 |
+| HGGS（轮式 GF＋MGS） | 前五轮用 GF 从训练侧粗池筛选，后五轮用 MGS 生成。各轮起点、交付量与主模型更新时点同上。 |
+
+**HGGS 的十轮分配**如下。公共初始 2,000 条保持在训练集中。第 1–2 轮各取 800 个边界点：对标准化后的参数和初值找 5 个近邻，以归一化真实轨迹的降维表示计算输出距离，按近邻平均的“输出距离／输入距离”排序。第 3–5 轮冻结当轮主 FNO，对粗池剩余候选按归一化空间里的逐轨迹 `criterion.per_sample`（正式配置为 `rel_l2_safe`）排序，每轮取 800 条。第 6–10 轮依据轮初已开放训练集的残差执行 MGS 交叉、变异与合法仿真，每轮追加 800 条。GF 直接使用当前主 FNO，无单独预训练或主模型重置。最终构成为 **2,000 公共初始＋1,600 GF 边界＋2,400 GF 残差＋4,000 MGS**；GF 与 MGS 各占新增名额的一半。
+
+**11 月 30 日实施状态（历史）**　上述为已确认的主表设计。分支 `fair-rounds-r31` 已验证共同训练器，当前 `hggs_mgs` 仍只运行 MGS。轮式 GF＋MGS 尚待接入并验证；此前的 MGS-only 测试和原生 GF＋MGS 成绩均不能填入这项新协议的结果栏。此前队列的停止状态见机器记录。
+
+### R31 轨迹贴合度备选指标（2026-12-01，暂不采纳）
+
+为衡量图中预测曲线与参考曲线的纵向距离，备选方案为按变量参考范围归一化的 RMSE。对每株、每个变量，在物理空间对 500 个对应时刻计算 RMSE，再除以该变量固定的参考范围；对 39 个变量等权平均，乘 100 得到占参考范围的百分数。讨论中的范围取共同训练参考集该变量的 P99−P1，各方法和各株共用。这样能处理先为零再上升及全程为零的单株轨迹；若参考集自身的范围为零，须另有可解释的物理尺度。该分数衡量相对于固定纵轴的偏移，对低浓度时刻的逐点百分比偏差可能不敏感。用户决定仅留作科研思路；现行训练仍用 rel_l2_safe，既有 bVRMSE 评测和 fit 判定继续沿用。
+
+
+### R31 主表协议在 master 落地
+
+2026-12-01 将共同训练器与轮式 HGGS 接入 `master`，实现提交 `32f5770`。正式单项入口为 `bash run_sampling_budding.sh continual`，HGGS 主表方法 ID 为 `hggs_gf_mgs`。原生 GF＋MGS 和 MGS-only 消融仍可分别复核。训练采用已确认的 120＋80 epoch、batch 128、15,800 次主更新及末段合成验证选模，训练损失与 fit 指标沿用现行定义。
+
+**粗池与标签。** 从当前 seed 的训练侧候选中排除公共初始集，用固定随机流抽取 GF 新增预算两倍的候选（正式规模 8,000 条）。首轮在该粗池上计算 5 近邻边界度，使用标准化输入和按公共初始集统计归一化后投影的真实轨迹；按排序分两轮各交付 800 条。随后三轮分别由轮末主 FNO 重评粗池剩余候选，以逐样本训练损失排序。GF 不训练辅助模型。进入 MGS 时主模型已拥有 6,000 条；随后五轮各加入 800 条新的合法 ODE 轨迹。GF 粗池标签读取和 MGS 求解分别记账；保存 GF 的来源行号，以便追溯与恢复。
+
+**验收。** mutation 缩小端到端试验从公共 4 条开始，十轮各加 1 条。在首次 GF 选择已写盘、训练器尚未提交该轮时主动中断并恢复，最终保留 14 条唯一轨迹、完成 48 次主更新，阶段序列为 2 次边界、3 次残差、5 次 MGS。逻辑上共见到 19 个唯一标签（4 条公共初始、10 条粗池、5 条新增仿真）。这项验证检查协议和恢复行为，不能作为正式精度结果。
+
+**正式运行状态。** 双池、三 seed、17 个主表基线及 1 个随机生成对照，共 108 项命令已完成 CLI 解析与冻结配置核对。队列预览使用 `python scripts/launch/run_common_rounds_gpu03.py --dry-run`，独立批次目录为 `batches/r31_common_rounds`。本次没有启动正式长跑。[运行指南](../2_ACTIVE_LEARNING_GUIDE.md) · [验证记录](/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification)
+
+在 master 上运行共同协议和原生 HGGS 的两份回归测试，共 26 项通过（含 mutation、LHS 和恢复路径）；仓库审计通过。缩小试验用于验证实现。正式三 seed 的预测精度仍待实际训练评估。
