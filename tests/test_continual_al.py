@@ -509,3 +509,33 @@ def test_continuous_track2_lhs_breed_and_oed_midround_resume(tmp_path, monkeypat
     assert [e['observations'] for e in events if e['valid']] == [4, 4, 6, 6]
 
 
+def test_continual_natural_epoch_steps_and_weighted_parity(tmp_path):
+    source, _ = make_pool(tmp_path / 'pool', count=40)
+    # budgets=(4, 8), batch_size=4, 2 rounds -> stage_budgets=[4, 6, 8], stage_epochs=[1, 1, 2]
+    # Natural steps/epoch: ceil(4/4)=1, ceil(6/4)=2, ceil(8/4)=2 -> epoch cum steps = [1, 3, 5, 7].
+    cfg = replace(config(), budgets=(4, 8), epochs=(1, 4), warmup=(0, 0), batch_size=4)
+    root = prepare_protocol({'mutation': source, 'lhs': source}, tmp_path / 'protocol', cfg)
+    c_cfg = dict(
+        epochs=4, acquisition_epochs=2, acquisition_rounds=2,
+        step_mode='natural', candidate_window='disjoint_shard',
+    )
+    for method in ('random', 'clustering_sensitivity', 'low_rank'):
+        out = run_continual(
+            root, 'mutation', method, tmp_path / f'run_{method}',
+            diagnostic_only=True, continual_config=c_cfg,
+        )
+        rep = json.loads((out / 'completion.json').read_text())
+        assert rep['step_mode'] == 'natural'
+        assert rep['steps_per_epoch'] is None
+        assert rep['stage_steps_per_epoch'] == [1, 2, 2]
+        assert rep['training_exposure'] == 'continual_natural_epochs'
+        assert rep['optimizer_steps'] == 7 and rep['adam_step'] == 7.0
+        assert rep['unique_labels_accessed'] <= 8
+        with (out / 'history.csv').open() as fh:
+            hist = [(int(r['epoch']), int(r['optimizer_steps'])) for r in csv.DictReader(fh)]
+        assert hist == [(1, 1), (2, 3), (3, 5), (4, 7)]
+        with (out / 'acquisitions.csv').open() as fh:
+            acq = [(int(r['round']), int(r['optimizer_steps'])) for r in csv.DictReader(fh)]
+        assert acq == [(1, 1), (1, 1), (2, 3), (2, 3)]
+
+

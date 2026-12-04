@@ -1,6 +1,7 @@
 """Prepare the adopted 5k-to-30k protocol and check its on-disk run products."""
 import csv
 import json
+import math
 from dataclasses import replace
 
 import numpy as np
@@ -92,19 +93,45 @@ def expected_files(method):
     return files
 
 
+def _expected_step_trajectory(config, report):
+    stage_budgets = list(report['stage_budgets'])
+    stage_epochs = list(report['stage_epochs'])
+    step_mode = report.get('step_mode') or config.get('continual', {}).get('step_mode', 'fixed')
+    batch_size = int(config.get('training', {}).get('batch_size', CONFIG.batch_size))
+    if step_mode == 'natural':
+        stage_steps = [math.ceil(int(b) / batch_size) for b in stage_budgets]
+    else:
+        fixed = report.get('steps_per_epoch') or config.get('continual', {}).get('steps_per_epoch')
+        sp = int(fixed) if fixed is not None else math.ceil(int(stage_budgets[-1]) / batch_size)
+        stage_steps = [sp] * len(stage_budgets)
+    epoch_cum = []
+    round_cum = {}
+    cum = 0
+    ep = 0
+    for s_idx, (n_ep, sp) in enumerate(zip(stage_epochs, stage_steps)):
+        for _ in range(int(n_ep)):
+            ep += 1
+            cum += int(sp)
+            epoch_cum.append((ep, cum))
+        if s_idx < len(stage_budgets) - 1:
+            round_cum[s_idx + 1] = cum
+    return epoch_cum, round_cum, cum
+
+
 def verify_result(directory, method):
     compact = (directory/'completion.json').is_file()
     marker = 'completion.json' if compact else '_state/completion.json'
     report = json.loads((directory/marker).read_text())
     config = json.loads((directory/'config.json').read_text())
     protocol = json.loads((SHARED/f"seed_{config['seed']}"/'protocol.json').read_text())
+    epoch_cum, round_cum, total_steps = _expected_step_trajectory(config, report)
     if (config['protocol'] != protocol['fingerprint'] or config['pool'] != directory.parents[2].name
             or directory.name != f"seed_{config['seed']}" or report['normalization'] != 'initial_train_frozen'
             or report['main_model_resets'] != 0 or report['training_draw_slots'] != 30000
             or report['status'] != 'complete' or config['method'] != method
             or report['stage_budgets'] != list(range(5000,30001,2500))
-            or report['stage_epochs'] != [10]*10+[100] or report['optimizer_steps'] != 47000
-            or report['adam_step'] != 47000 or not 101 <= report['final_best_epoch'] <= 200):
+            or report['stage_epochs'] != [10]*10+[100] or report['optimizer_steps'] != total_steps
+            or report['adam_step'] != total_steps or not 101 <= report['final_best_epoch'] <= 200):
         raise ValueError(f'Unexpected completed protocol in {directory}')
     if report['ensemble_members'] != (2 if method in ('power', 'topk') else 1):
         raise ValueError('Unexpected ensemble size')
@@ -128,12 +155,12 @@ def verify_result(directory, method):
                 expected_round = (index - 1) // 2500 + 1
                 if (int(slot['slot']) != 5000 + index or int(slot['round']) != expected_round
                         or int(slot['end_epoch']) != expected_round * 10
-                        or int(slot['optimizer_steps']) != expected_round * 2350):
+                        or int(slot['optimizer_steps']) != round_cum[expected_round]):
                     raise ValueError('Acquisition ledger schedule mismatch')
             if slots.line_num != 25001:
                 raise ValueError('Incomplete acquisition ledger')
     log = (directory/'train.log').read_text()
-    for token in ('[Epoch 200/200]', 'member=0 steps=47000', '[ACQUIRE]', '[CHECKPOINT]', '[COMPLETE]'):
+    for token in ('[Epoch 200/200]', f'member=0 steps={total_steps}', '[ACQUIRE]', '[CHECKPOINT]', '[COMPLETE]'):
         if token not in log:
             raise ValueError(f'Missing log entry {token} in {directory}')
     with (directory/'performance.csv').open() as f:
@@ -146,7 +173,7 @@ def verify_result(directory, method):
                     'test_loss_synth','test_real_bvrmse','test_real_safe_rel_l2','lr'}
         if not required.issubset(reader.fieldnames or ()):
             raise ValueError('Missing loss/monitor columns')
-        if [(int(r['epoch']),int(r['optimizer_steps'])) for r in reader] != [(e,235*e) for e in range(1,201)]:
+        if [(int(r['epoch']),int(r['optimizer_steps'])) for r in reader] != epoch_cum:
             raise ValueError('Incomplete primary epoch history')
     with (directory/'eval/per_synth_test_metrics.csv').open() as f:
         if sum(1 for _ in csv.DictReader(f)) != 5000:

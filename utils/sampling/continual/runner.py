@@ -60,7 +60,8 @@ class ContinualConfig:
     acquisition_epochs: int | None = None  # Default None -> round(epochs * 0.6) (= 120).
     warmup: int | None = None  # Default None -> min(cfg.warmup[-1], epochs - 1).
     acquisition_rounds: int = 10  # 10 rounds x 800 samples (= 8,000 new; 12 ep/round).
-    steps_per_epoch: int | None = None  # Default None -> ceil(final_budget / batch_size) (= 79).
+    steps_per_epoch: int | None = None  # Only for step_mode='fixed'; None -> ceil(final_budget / batch_size).
+    step_mode: str = 'fixed'  # 'fixed' (constant steps_per_epoch) or 'natural' (1 pass over stage budget per epoch).
     candidate_pool_size: int | None = None  # Default None -> score full 90k candidate pool.
     lr_schedule: str = 'wsd'  # 'wsd' (120 stable + 80 cosine decay) or 'cosine'.
     ensemble_members: int | None = None  # Default None -> cfg.ensemble_members (= 2) for ensemble methods, else 1.
@@ -84,6 +85,10 @@ class ContinualConfig:
             raise ValueError('Continual acquisition_rounds must be >= 1')
         if self.steps_per_epoch is not None and self.steps_per_epoch < 1:
             raise ValueError('Continual steps_per_epoch must be >= 1')
+        if self.step_mode not in ('fixed', 'natural'):
+            raise ValueError('Continual step_mode must be fixed or natural')
+        if self.step_mode == 'natural' and self.steps_per_epoch is not None:
+            raise ValueError('Continual step_mode="natural" cannot be combined with fixed steps_per_epoch')
         if self.candidate_pool_size is not None and self.candidate_pool_size < 1:
             raise ValueError('Continual candidate_pool_size must be >= 1')
         if self.lr_schedule not in ('wsd', 'cosine'):
@@ -371,12 +376,22 @@ def run_continual(
         initial_budget, final_budget, total_epochs, acq_epochs, continual.acquisition_rounds
     )
     stage_ends = np.cumsum(stage_epochs).astype(int).tolist()
-    steps_per_epoch = (
-        int(continual.steps_per_epoch)
-        if continual.steps_per_epoch is not None
-        else math.ceil(final_budget / cfg.batch_size)
-    )
-    fixed_draws = steps_per_epoch * cfg.batch_size
+    if continual.step_mode == 'natural':
+        steps_per_epoch = None
+        stage_steps_per_epoch = [math.ceil(b / cfg.batch_size) for b in stage_budgets]
+        stage_draws = [int(b) for b in stage_budgets]
+        total_optimizer_steps = int(sum(ep * sp for ep, sp in zip(stage_epochs, stage_steps_per_epoch)))
+        training_exposure = 'continual_natural_epochs'
+    else:
+        steps_per_epoch = (
+            int(continual.steps_per_epoch)
+            if continual.steps_per_epoch is not None
+            else math.ceil(final_budget / cfg.batch_size)
+        )
+        stage_steps_per_epoch = [steps_per_epoch] * len(stage_budgets)
+        stage_draws = [steps_per_epoch * cfg.batch_size] * len(stage_budgets)
+        total_optimizer_steps = int(steps_per_epoch * total_epochs)
+        training_exposure = 'continual_fixed_steps'
     n_members = (
         int(continual.ensemble_members)
         if continual.ensemble_members is not None
@@ -407,8 +422,10 @@ def run_continual(
             acquisition_rounds=acq_rounds,
             stage_budgets=list(stage_budgets),
             stage_epochs=list(stage_epochs),
+            step_mode=continual.step_mode,
             steps_per_epoch=steps_per_epoch,
-            total_optimizer_steps=steps_per_epoch * total_epochs,
+            stage_steps_per_epoch=stage_steps_per_epoch,
+            total_optimizer_steps=total_optimizer_steps,
             lr_schedule=continual.lr_schedule,
             ensemble_members=n_members,
             candidate_pool_size=continual.candidate_pool_size,
@@ -416,7 +433,7 @@ def run_continual(
             generation_mode=continual.generation_mode if generating else None,
         ),
         normalization='initial_train_frozen',
-        training_exposure='continual_fixed_steps',
+        training_exposure=training_exposure,
         sources=source_inventory(),
         diagnostic_only=diagnostic_only,
         lhs_config_sha256=None if lhs_config is None else file_sha256(lhs_config),
@@ -552,7 +569,8 @@ def run_continual(
                     QueriedTraining(input_view(inputs, rows, metadata), oracle.reveal(rows)['data']))
                 stage_data = stage_training.trajectories
                 dm, norm = _prepare_frozen_datamodule(
-                    init_snapshot, cfg, cohorts.validation, reference, reference_ids, stage_training, fixed_draws
+                    init_snapshot, cfg, cohorts.validation, reference, reference_ids, stage_training,
+                    stage_draws[stage_idx],
                 )
                 if weights is not None:
                     dm.train_dataset_synth.set_weights(weights)
@@ -830,7 +848,9 @@ def run_continual(
                 total_epochs=total_epochs,
                 acquisition_epochs=int(sum(stage_epochs[:-1])),
                 finish_epochs=int(stage_epochs[-1]),
+                step_mode=continual.step_mode,
                 steps_per_epoch=steps_per_epoch,
+                stage_steps_per_epoch=stage_steps_per_epoch,
                 acquisition_rounds=acq_rounds,
                 stage_budgets=list(stage_budgets),
                 stage_epochs=list(stage_epochs),
@@ -841,7 +861,7 @@ def run_continual(
                 retrain_epochs=int(cfg.epochs[-1]) if continual.retrain_final else None,
                 retrain_metrics=retrain_metrics,
                 normalization='initial_train_frozen',
-                training_exposure='continual_fixed_steps',
+                training_exposure=training_exposure,
                 candidate_window=continual.candidate_window,
                 generation_mode=continual.generation_mode if generating else None,
                 unique_unlabeled_candidates_seen=(

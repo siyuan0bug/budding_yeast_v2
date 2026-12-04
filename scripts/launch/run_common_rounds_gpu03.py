@@ -22,24 +22,23 @@ PYTHON = '/home/users/zsy/.conda/envs/neuralop/bin/python'
 PROFILE = profile(CONFIG)
 LHS_SPEC = DATA / 'offline_pools/lhs_matched_100000_seed42/lhs_specification.json'
 GPUS = (0, 1, 2, 3)
-GPU_CAPACITY = {0: 2, 1: 1, 2: 1, 3: 2}
+GPU_CAPACITY = {0: 4, 1: 4, 2: 4, 3: 4}
 MAX_TOTAL_JOBS = sum(GPU_CAPACITY.values())
-MAX_ODE_GEN_JOBS = 2
+MAX_ODE_GEN_JOBS = 5
 MAX_PEAKS_JOBS = 2
-STAGGER_SECONDS = 20.0
-MIN_FREE_RAM_GIB = 120.0
-MIN_FREE_GPU_MIB = 12000
+STAGGER_SECONDS = 25.0
+MIN_FREE_RAM_GIB = 150.0
+MIN_FREE_GPU_MIB = 10000
 
-POOLS = ('mutation', 'lhs')
+POOLS = ('mutation',)
 
-# Strict 30k-ODE zero-unseen-label benchmark:
-# Track 1 (12 pool-based methods on seed-ordered 10 x 8,500 disjoint cached shards, 0 GB extra disk)
+# Curated top-venue strict 30k-ODE zero-unseen-label benchmark (12 baselines):
+# Track 1 (8 pool-based methods on seed-ordered 10 x 8,500 disjoint cached shards, 0 GB extra disk)
 # Track 2 (4 pool-free continuous query-synthesis methods with live on-demand ODEs)
 METHODS = tuple(('continual', method) for method in (
-    'random', 'power', 'topk', 'lcmd_ll', 'max_dist_pred', 'coreset_ll',
-    'vessal_penultimate', 'physics_pre_power', 'bait_ll', 'lev_input',
-    'clustering_sensitivity', 'low_rank',
-    'hggs_gf_mgs', 'ogas_round', 'oed_temporal', 'breed'))
+    'random', 'power', 'lcmd_ll', 'vessal_penultimate', 'physics_pre_power',
+    'low_rank', 'clustering_sensitivity', 'lev_input',
+    'ogas_round', 'breed', 'hggs_gf_mgs', 'oed_temporal'))
 ODE_METHODS = {'hggs_gf_mgs', 'ogas_round', 'oed_temporal', 'breed'}
 
 
@@ -80,21 +79,22 @@ def is_completed(pool, seed, kind, method):
     return False
 
 
-def build_command(pool, seed, kind, method, gpu):
+def build_command(pool, seed, kind, method, gpu=0):
     proto = PROTOCOL_ROOT / f'seed_{seed}'
     base = [PYTHON, '-m', 'budding_yeast_v2.utils.sampling.benchmark.cli', kind]
+    # Each child process gets its own CUDA_VISIBLE_DEVICES=<physical_gpu>, so local ordinal is always cuda:0.
     cmd = base + ['--protocol', str(proto), '--pool', pool, '--method', method,
-                  '--continual-config', str(QUEUE_DIR/'schedule.json'), '--output', str(OUTPUT), '--device', f'cuda:{gpu}', '--plots']
+                  '--continual-config', str(QUEUE_DIR/'schedule.json'), '--output', str(OUTPUT), '--device', 'cuda:0', '--plots']
     if pool == 'lhs':
         cmd += ['--lhs-config', str(LHS_SPEC)]
     return cmd
 
 
-def make_env():
+def make_env(gpu=None):
     env = os.environ.copy()
     env.update({
         'PYTHONPATH': str(REPO),
-        'CUDA_VISIBLE_DEVICES': ','.join(map(str, GPUS)),
+        'CUDA_VISIBLE_DEVICES': str(gpu) if gpu is not None else ','.join(map(str, GPUS)),
         'CUDA_DEVICE_ORDER': 'PCI_BUS_ID',
         'OMP_NUM_THREADS': '2',
         'MKL_NUM_THREADS': '2',
@@ -104,10 +104,10 @@ def make_env():
         'SAMPLING_MEMORY_PRESSURE_POLICY': 'available',
         'SAMPLING_IO_ADMISSION': 'strict',
         'SAMPLING_MAX_LOAD_PER_CPU': '3.5',
-        'SAMPLING_IO_CONCURRENCY': '1',
-        'SAMPLING_MIN_AVAILABLE_GIB': '100',
+        'SAMPLING_IO_CONCURRENCY': '2',
+        'SAMPLING_MIN_AVAILABLE_GIB': '120',
         'SAMPLING_MAX_TOTAL_JOBS': str(MAX_TOTAL_JOBS),
-        'SAMPLING_SCORING_CONCURRENCY': '2',
+        'SAMPLING_SCORING_CONCURRENCY': '3',
         'WANDB_MODE': 'offline',
     })
     return env
@@ -141,8 +141,10 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     for name in ('prepare','dry-run','run','verify'):
         action.add_argument('--'+name, action='store_true')
+    parser.add_argument('--pools', nargs='+', choices=('mutation', 'lhs'), default=list(POOLS))
     args = parser.parse_args()
-    taskspec = [(p,s,k,m) for p in POOLS for s in SEEDS for k,m in METHODS]
+    pools = tuple(args.pools)
+    taskspec = [(p,s,k,m) for p in pools for s in SEEDS for k,m in METHODS]
     if args.prepare:
         prepare(SEEDS, LHS_SPEC)
     if json.loads((QUEUE_DIR/'schedule.json').read_text()) != SCHEDULE:
@@ -182,7 +184,7 @@ def main():
         qlog.write(line + '\n')
 
     tasks = []
-    for pool in POOLS:
+    for pool in pools:
         for seed in SEEDS:
             for kind, method in METHODS:
                 tid = f'{pool}_s{seed}_{kind}_{method}'
@@ -278,7 +280,8 @@ def main():
                             chosen_task['pool'], chosen_task['seed'], chosen_task['kind'], chosen_task['method'], gpu
                         )
                         lf = (log_dir / f'{chosen_task["id"]}.log').open('a', buffering=1)
-                        proc = subprocess.Popen(cmd, cwd=str(REPO), env=env, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+                        job_env = make_env(gpu=gpu)
+                        proc = subprocess.Popen(cmd, cwd=str(REPO), env=job_env, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
                         chosen_task['status'] = 'running'
                         chosen_task['gpu'] = gpu
                         chosen_task['started'] = now_iso()
