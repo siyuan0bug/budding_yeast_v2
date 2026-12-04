@@ -24,11 +24,19 @@ def candidate_scores(predictor, view, label_reader, anchor):
     criterion = resolve_criterion(predictor)
     if criterion is None:
         raise ValueError('PEAKS requires the active training criterion to implement per_sample')
-    features = predictor.batches(view, latent=True)
-    predictions = predictor.batches(view)
-    for (start, hidden), (offset, prediction) in zip(features, predictions, strict=True):
-        if start != offset or len(hidden) != len(prediction):
-            raise ValueError('Misaligned PEAKS features and predictions')
+    anchor_t = torch.as_tensor(anchor, dtype=torch.float64)
+    if callable(getattr(predictor, 'batches_with_latent', None)):
+        batch_iter = predictor.batches_with_latent(view)
+    else:
+        def _paired():
+            for (start, hidden), (offset, prediction) in zip(
+                predictor.batches(view, latent=True), predictor.batches(view), strict=True
+            ):
+                if start != offset or len(hidden) != len(prediction):
+                    raise ValueError('Misaligned PEAKS features and predictions')
+                yield start, prediction, hidden
+        batch_iter = _paired()
+    for start, prediction, hidden in batch_iter:
         ids = view.ids[start:start + len(hidden)]
         prediction = prediction.to(predictor.device)
         target = predictor.normalization.targets(label_reader(ids)['data']).to(prediction.device)
@@ -36,7 +44,7 @@ def candidate_scores(predictor, view, label_reader, anchor):
             losses = criterion.per_sample(prediction, target)
         if losses.shape != (len(ids),):
             raise ValueError('PEAKS requires one training loss per trajectory')
-        similarity = hidden.flatten(1).double() @ torch.as_tensor(anchor, dtype=torch.float64)
+        similarity = hidden.flatten(1).double() @ anchor_t
         yield from (losses.detach().cpu() * similarity).tolist()
 
 

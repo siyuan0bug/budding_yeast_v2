@@ -163,6 +163,65 @@ def test_peaks_global_hidden_mean_and_switching_training_criterion():
         list(candidate_scores(predictor, inputs, reader, anchor))
 
 
+def test_peaks_uses_single_forward_pass_matching_two_pass():
+    import functools
+    from budding_yeast_v2.data.normalization import NormalizationStats
+    from budding_yeast_v2.models.yeast_lit_module import YeastLitModule
+    from budding_yeast_v2.utils.evaluation.checkpoints import Predictor
+    from budding_yeast_v2.utils.sampling.baseline.peaks import mean_hidden, candidate_scores
+    from budding_yeast_v2.utils.sampling.contracts import PoolInputs
+
+    rng = np.random.default_rng(7)
+    model = YeastLitModule(model_name='fno', num_vars=4, param_dim=3, width=8, modes=2, n_blocks=1,
+                           loss_type='rel_l2_safe', seq_len=8)
+    model.eval()
+    params = rng.normal(size=(10, 3)).astype(np.float32)
+    init = rng.uniform(0.1, 1.0, size=(10, 4)).astype(np.float32)
+    truth = rng.uniform(0.1, 1.0, size=(10, 4, 8)).astype(np.float32)
+    norm = NormalizationStats.fit(params, truth)
+    view = PoolInputs(np.arange(10), params, init)
+    predictor = Predictor([model], norm, 8, device='cpu', batch_size=4)
+    anchor = mean_hidden(predictor, view)
+    calls = [0]
+    orig = model.model.forward
+    @functools.wraps(orig)
+    def wrapped(*args, **kwargs):
+        calls[0] += 1
+        return orig(*args, **kwargs)
+    model.model.forward = wrapped
+    reader = lambda ids: {'data': truth[ids]}
+    one_pass = list(candidate_scores(predictor, view, reader, anchor))
+    assert calls[0] == 3
+    two_pass_pred = SimpleNamespace(members=predictor.members, batches=predictor.batches,
+                                    device=predictor.device, normalization=predictor.normalization)
+    calls[0] = 0
+    two_pass = list(candidate_scores(two_pass_pred, view, reader, anchor))
+    assert calls[0] == 6
+    np.testing.assert_allclose(one_pass, two_pass, atol=0.0, rtol=0.0)
+
+
+def test_clustering_sensitivity_torch_kmeans_repairs_empty_clusters():
+    from budding_yeast_v2.utils.sampling.baseline.clustering_sensitivity import _kmeans_torch, distribution
+
+    rng = np.random.default_rng(11)
+    x_dup = np.vstack([np.zeros((10, 6), dtype=np.float32), rng.normal(size=(30, 6)).astype(np.float32)])
+    labels, centers = _kmeans_torch(x_dup, 35, seed=42, device='cpu', n_init=2, max_iter=30)
+    assert centers.shape == (35, 6)
+    ctx = SimpleNamespace(
+        seed=42, device='cpu', sketch_dim=6,
+        pool=SimpleNamespace(ids=np.arange(len(x_dup)), params=x_dup, initial=x_dup),
+        predictor=SimpleNamespace(
+            features=lambda pool, dim, latent: x_dup,
+            batches=lambda v: [(0, torch.zeros((len(v.ids), 2, 4)))],
+            normalization=SimpleNamespace(targets=lambda y: torch.as_tensor(y, dtype=torch.float32)),
+            members=[],
+        ),
+        label_reader=lambda ids: {'data': np.ones((len(ids), 2, 4), dtype=np.float32)},
+    )
+    probs, reps, _ = distribution(ctx, clusters=35)
+    assert len(reps) == 35 and len(set(reps)) == 35 and np.isclose(probs.sum(), 1.0)
+
+
 def test_peaks_percentile_cache_refresh_and_signed_kernel_reference():
     from scipy.stats import percentileofscore
     stream=PEAKSStream(25,refresh=2,cache_capacity=3);stream.set_reference([1.,0.],0)

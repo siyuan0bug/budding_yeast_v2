@@ -151,6 +151,24 @@ class Predictor:
                     predictions.append(value.cpu())
             yield start, torch.stack(predictions) if ensemble else predictions[0]
 
+    def batches_with_latent(self, inputs):
+        """Single forward pass yielding (start, normalized_prediction, last_hidden_features)."""
+        model = self.members[0]
+        backbone = getattr(model, 'model', model)
+        if 'return_features' not in inspect.signature(backbone.forward).parameters:
+            raise ValueError(f'{type(backbone).__name__} does not expose last-layer features; choose a Pred selector')
+        if getattr(getattr(model, 'hparams', None), 'rollout_type', None) == 'autoregressive':
+            raise ValueError('Single-pass latent+prediction requires non-autoregressive rollout')
+        for start in range(0, len(inputs.ids), self.batch_size):
+            stop = min(start + self.batch_size, len(inputs.ids))
+            x, p = self.normalization.encode(inputs.params[start:stop], inputs.initial[start:stop], self.steps)
+            model.to(self.device).eval()
+            with torch.no_grad():
+                prediction, hidden = backbone(x.to(self.device), p.to(self.device), return_features=True)
+                if not torch.isfinite(prediction).all() or not torch.isfinite(hidden).all():
+                    raise FloatingPointError(f'Nonfinite model prediction/features; batch starts at {start}')
+                yield start, prediction.float().cpu(), hidden.float().cpu()
+
     def uncertainty_criterion(self):
         criterion = getattr(self.members[0], 'criterion', None)
         if criterion is not None and callable(getattr(criterion, 'per_sample', None)):

@@ -1,11 +1,83 @@
 """Landmark-loss sampling adapted from Cohen-Addad et al. section 4.2."""
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve
-from scipy.spatial.distance import cdist
 from sklearn.utils.extmath import randomized_svd
+import torch
 
 from ..contracts import SamplingResult
 from .regression import queried_losses
+
+
+def _rbf_krr_scores(embedding, centers, losses, scale, ridge, device):
+    """Exact float64 RBF kernel ridge regression accelerated on GPU (or BLAS GEMM on CPU)."""
+    count = len(centers)
+    use_cuda = str(device).startswith('cuda') and torch.cuda.is_available()
+    if use_cuda:
+        dev = torch.device(device)
+        try:
+            c_g = torch.as_tensor(np.ascontiguousarray(centers, dtype=np.float64), device=dev)
+            c_norm2 = (c_g * c_g).sum(dim=1)
+            gram = torch.empty((count, count), device=dev, dtype=torch.float64)
+            torch.mm(c_g, c_g.T, out=gram)
+            gram.mul_(-2.0)
+            gram.add_(c_norm2[:, None])
+            gram.add_(c_norm2[None, :])
+            gram.clamp_min_(0.0)
+            gram.div_(-scale).exp_()
+            gram.diagonal().add_(ridge)
+            chol = torch.linalg.cholesky(gram)
+            del gram
+            rhs = torch.as_tensor(np.asarray(losses, dtype=np.float64), device=dev)[:, None]
+            coefficients = torch.cholesky_solve(rhs, chol).squeeze(1)
+            del chol, rhs
+            scores = np.empty(len(embedding), dtype=np.float64)
+            chunk = 2048
+            for start in range(0, len(embedding), chunk):
+                stop = min(start + chunk, len(embedding))
+                xb = torch.as_tensor(np.ascontiguousarray(embedding[start:stop], dtype=np.float64), device=dev)
+                xb_norm2 = (xb * xb).sum(dim=1)
+                k = torch.mm(xb, c_g.T)
+                k.mul_(-2.0)
+                k.add_(xb_norm2[:, None])
+                k.add_(c_norm2[None, :])
+                k.clamp_min_(0.0)
+                k.div_(-scale).exp_()
+                scores[start:stop] = (k @ coefficients).cpu().numpy()
+                del xb, xb_norm2, k
+            del c_g, c_norm2, coefficients
+            torch.cuda.empty_cache()
+            return scores
+        except torch.cuda.OutOfMemoryError:
+            torch.cuda.empty_cache()
+
+    # Exact float64 BLAS GEMM fallback on CPU (much faster than single-threaded scipy.cdist).
+    c64 = np.ascontiguousarray(centers, dtype=np.float64)
+    c_norm2 = np.einsum('ij,ij->i', c64, c64)
+    gram = np.asfortranarray(c64 @ c64.T)
+    gram *= -2.0
+    gram += c_norm2[:, None]
+    gram += c_norm2[None, :]
+    np.maximum(gram, 0.0, out=gram)
+    gram /= -scale
+    np.exp(gram, out=gram)
+    gram.flat[::count + 1] += ridge
+    coefficients = cho_solve(cho_factor(gram, lower=True, overwrite_a=True), np.asarray(losses, dtype=np.float64))
+    del gram
+    scores = np.empty(len(embedding), dtype=np.float64)
+    chunk = 1024
+    for start in range(0, len(embedding), chunk):
+        stop = min(start + chunk, len(embedding))
+        xb = np.ascontiguousarray(embedding[start:stop], dtype=np.float64)
+        xb_norm2 = np.einsum('ij,ij->i', xb, xb)
+        k = xb @ c64.T
+        k *= -2.0
+        k += xb_norm2[:, None]
+        k += c_norm2[None, :]
+        np.maximum(k, 0.0, out=k)
+        k /= -scale
+        np.exp(k, out=k)
+        scores[start:stop] = k @ coefficients
+    return scores
 
 
 def sensitivity_scores(embedding, *, context):
@@ -26,24 +98,15 @@ def sensitivity_scores(embedding, *, context):
     centers = embedding[landmarks]
     # Use a data-scaled RBF and ridge, with one dense landmark Gram matrix.
     scale = max(2 * centers.var(axis=0, dtype=np.float64).sum(), 1e-12)
-
-    def kernel(rows):
-        matrix = cdist(rows, centers, metric='sqeuclidean')
-        matrix /= -scale
-        return np.exp(matrix, out=matrix)
-
-    gram = np.asfortranarray(kernel(centers))
-    gram.flat[::count+1] += 1e-3
-    coefficients = cho_solve(cho_factor(gram, lower=True, overwrite_a=True), losses)
-    scores = np.empty(len(embedding))
-    for start in range(0, len(scores), 256):
-        scores[start:start+256] = kernel(embedding[start:start+256]) @ coefficients
+    ridge = 1e-3
+    device = getattr(context, 'device', 'cpu')
+    scores = _rbf_krr_scores(embedding, centers, losses, scale, ridge, device)
     if not np.isfinite(scores).all():
         raise FloatingPointError('Nonfinite RBF landmark loss estimate')
     return np.maximum(scores, 0), dict(
         source='Cohen-Addad2026 section 4.2', representation='projected FNO last hidden layer',
         landmark_ids=context.pool.ids[landmarks].tolist(), landmark_loss=metric,
-        leverage_rank=rank, ridge=.001, rbf_scale=float(scale), gamma=0., lambda_=0.,
+        leverage_rank=rank, ridge=ridge, rbf_scale=float(scale), gamma=0., lambda_=0.,
         basis_queries_to_ode=0)
 
 
