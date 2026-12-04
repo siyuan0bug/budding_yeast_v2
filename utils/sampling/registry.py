@@ -173,7 +173,7 @@ METHODS = {m.name: m for m in [
            note='Explicit unweighted WOR10k adaptation, not the original unbiased replacement estimator'),
     Method('low_rank', track='B', mode='weighted_one_shot',
            implementation='low_rank:select',
-           note='Algorithm2 gradient-energy regression instantiation; weighted replacement draws, not unique-10k AL'),
+           note='Landmark trajectory loss with leverage sampling and RBF kernel ridge; weighted replacement draws, not unique-10k AL'),
     Method('peaks_regression',track='B',mode='dynamic',
            note='Continuous streaming reference-kernel regression adaptation; use dynamic CLI'),
     Method('eracs_regression',track='B',mode='dynamic',

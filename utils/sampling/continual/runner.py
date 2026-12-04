@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass, replace
 import json
 import math
 import os
+import shutil
 from pathlib import Path
 import time
 
@@ -41,6 +42,7 @@ from ..generation.cohorts import FrozenCohorts
 from ..generation.hggs_stages import GrowingDataset, checkpoint as atomic_checkpoint
 from ..query import LabelOracle
 from ..registry import METHODS, Method, method_spec
+from .artifacts import publish_file, write_acquisitions
 from .hggs import RoundGF
 from .selectors import RoundSelector, FIXED_UNIVERSE, WEIGHTED, training_rows
 from .generation import GeneratedRounds, GENERATORS
@@ -419,12 +421,13 @@ def run_continual(
         tee_experiment_log(directory / 'train.log'),
     ):
         state_dir = directory / '_state'
-        state_dir.mkdir(parents=True, exist_ok=True)
+        data_dir = directory / 'data'
         config_path = directory / 'config.json'
         if config_path.exists() and json.loads(config_path.read_text()) != settings:
             raise ValueError('Continual AL configuration/source changed; use a new experiment directory')
-        atomic_json(config_path, settings)
-        done = state_dir / 'completion.json'
+        done = directory / 'completion.json'
+        if (state_dir / 'completion.json').exists():
+            done = state_dir / 'completion.json'
         if done.exists():
             report = json.loads(done.read_text())
             if report.get('accepted') != final_budget:
@@ -435,8 +438,13 @@ def run_continual(
             for relative, digest in definition['artifacts'].items():
                 if file_sha256(root / relative) != digest:
                     raise ValueError('Frozen protocol artifact changed')
+            if done.parent == directory and state_dir.exists():
+                shutil.rmtree(state_dir)
             return directory
 
+        state_dir.mkdir(parents=True, exist_ok=True)
+        data_dir.mkdir(exist_ok=True)
+        atomic_json(config_path, settings)
         with resource_slot('data', 'continual AL frozen cohorts'):
             cohorts = FrozenCohorts(
                 root, pool, cfg, diagnostic_only=diagnostic_only, lhs_config=lhs_config, verify_generation=generating
@@ -447,7 +455,7 @@ def run_continual(
                 allowed = z['candidates']
             if not generating and method not in {'low_rank', 'clustering_sensitivity'} and final_budget > len(allowed):
                 raise ValueError('Continual final budget exceeds candidate pool size')
-            oracle = LabelOracle(cohorts.source, allowed, state_dir / 'label_access.json', track=spec.track)
+            oracle = LabelOracle(cohorts.source, allowed, data_dir / 'label_access.json', track=spec.track)
             reference_ids = cohorts.initial_rows.copy()
             metadata = None
             if spec.family == 'ours':
@@ -461,9 +469,9 @@ def run_continual(
 
         initial_truth = oracle.reveal(reference_ids)['data']
         reference = NormalizationStats.fit(cohorts.initial_inputs.params, initial_truth)
-        stream = directory / 'stream'
+        stream = state_dir / 'main'
         stream.mkdir(exist_ok=True)
-        init_snapshot = stream / 'initial_dataset.json'
+        init_snapshot = data_dir / 'initial_dataset.json'
         if not init_snapshot.exists():
             cohorts.source.snapshot(
                 init_snapshot,
@@ -475,7 +483,8 @@ def run_continual(
               if method == 'hggs_gf_mgs' else None)
         generator = (GeneratedRounds(directory, cfg, method, cohorts, pool, lhs_config, device, continual.workers, gf)
                      if generating else None)
-        selector = RoundSelector(method, final_budget-initial_budget, child_seed(cfg.seed, 'selection', 0), state_dir)
+        selector = RoundSelector(method, final_budget-initial_budget, child_seed(cfg.seed, 'selection', 0), state_dir,
+                                 initial_budget=initial_budget)
         state_file = state_dir / 'continual_state.json'
         if state_file.exists():
             saved_state = json.loads(state_file.read_text())
@@ -495,6 +504,7 @@ def run_continual(
             training_rows=final_budget,
             seed=cfg.seed,
             warmup=warmup,
+            final_window_start=stage_ends[-2]+1,
         )
         wandb_run = None
         started = time.monotonic()
@@ -505,7 +515,7 @@ def run_continual(
                 wandb_run = wandb.init(
                     project='budding_sampling_continual',
                     mode='offline',
-                    dir=str(state_dir),
+                    dir=str(directory),
                     config=settings,
                 )
 
@@ -652,7 +662,7 @@ def run_continual(
                 )
                 atomic_json(state_file, dict(selected_ids=selected, slot_factors=factors, stage_records=stage_records))
 
-            final_snapshot = stream / 'dataset.json'
+            final_snapshot = data_dir / 'dataset.json'
             rows, weights = training_rows(selected, factors) if method in WEIGHTED else (selected, None)
             source = TrajectoryStore(generator.store.publish(acq_rounds)) if generating else cohorts.source
             source.snapshot(
@@ -672,7 +682,7 @@ def run_continual(
             with log_stage('continual independent evaluation', method=method, samples=len(selected)):
                 metrics = cohorts.evaluate(
                     primary_predictor,
-                    stream / 'eval',
+                    directory / 'eval',
                     0,
                     len(selected),
                     plots=plots,
@@ -684,7 +694,7 @@ def run_continual(
                       unique_training_inputs=len(rows), optimizer_steps=stage_records[-1]['optimizer_steps_total'])],
                 [(0, primary_history)],
                 {0: context_base},
-                stream,
+                directory,
             )
             primary_model.cpu()
             if wandb_run is not None:
@@ -780,9 +790,10 @@ def run_continual(
                 unique_labels_accessed=len(oracle.revealed) + (generator.store.count-len(generator.store.initial_rows) if generating else 0),
                 final_best_epoch=json.loads((stream/'member_state.json').read_text())['final_best_epoch'],
                 global_best_epoch=stage_records[-1]['best_epoch'],
-                primary_checkpoint='stream/model.ckpt',
-                global_diagnostic_checkpoint='stream/global_best.ckpt',
-                last_checkpoint='stream/last_weights.ckpt',
+                result_layout=2,
+                global_best_score=stage_records[-1]['best_validation_error'],
+                primary_checkpoint='model/model.ckpt',
+                last_checkpoint='model/last_weights.ckpt',
                 generation_costs=generator.costs() if generating else None,
                 auxiliary_fno_optimizer_steps=(n_members-1)*stage_records[-1]['optimizer_steps_total'],
                 logical_label_reads=oracle.accesses,
@@ -810,31 +821,31 @@ def run_continual(
                 sources_unchanged=True,
                 source_trajectories_copied=False,
             )
-            artifact_paths = [
-                *stream.rglob('*'),
-                *(retrain_dir.rglob('*') if retrain_dir.exists() else ()),
-                *((directory / 'eval_ensemble').rglob('*') if (directory / 'eval_ensemble').exists() else ()),
-                state_dir / 'continual_state.json',
-                state_dir / 'label_access.json',
-                *directory.glob('data/**/*'),
-                *state_dir.glob('cluster_distribution.npz'),
-                *state_dir.glob('hggs_round_gf.json'),
-                *state_dir.glob('ode_attempts.jsonl'),
-                *state_dir.glob('acquisition.jsonl'),
-                *(directory / 'eval').glob('*.json'),
-                *(directory / 'eval').glob('*.csv'),
-                directory / 'performance.csv',
-            ]
+            write_acquisitions(directory/'acquisitions.csv', selected, factors, stage_records, pool,
+                               generator.store if generating else None)
+            publish_file(stream/'history.csv', directory/'history.csv')
+            for name in ('model.ckpt', 'last_weights.ckpt'):
+                publish_file(stream/name, directory/'model'/name)
+            for m in range(1, n_members):
+                name = f'member_{m}'
+                publish_file(state_dir/name/'model.ckpt', directory/'model'/name/'model.ckpt')
+            for name in ('cluster_distribution.npz', 'hggs_round_gf.json', 'ode_attempts.jsonl', 'acquisition.jsonl'):
+                if (state_dir/name).exists():
+                    publish_file(state_dir/name, data_dir/name)
+            artifact_paths = [directory/name for name in (
+                'config.json', 'loss.png', 'performance.csv', 'history.csv', 'acquisitions.csv')]
+            for name in ('model', 'data', 'eval', 'eval_ensemble', 'retrain'):
+                artifact_paths.extend((directory/name).rglob('*'))
             report['artifacts'] = {
                 str(p.relative_to(directory)): file_sha256(p)
-                for p in sorted(set(artifact_paths))
-                if p.is_file() and not p.name.startswith('resume_')
+                for p in artifact_paths if p.is_file()
             }
             # Keep recovery available until the durable completion marker exists.
+            log_event('CHECKPOINT', 'primary selected by terminal synthetic validation',
+                      best_epoch=report['final_best_epoch'], global_diagnostic_epoch=report['global_best_epoch'],
+                      optimizer_steps=report['optimizer_steps'], checkpoint=report['primary_checkpoint'])
             atomic_json(done, report)
-            for m in range(n_members):
-                member_dir = stream if m == 0 else state_dir / f'member_{m}'
-                (member_dir / f'resume_{stage_ends[-1]}.ckpt').unlink(missing_ok=True)
+            shutil.rmtree(state_dir)
             log_event('COMPLETE', 'continual pool AL experiment', path=directory, samples=len(selected))
             return directory
         finally:

@@ -869,7 +869,8 @@ class YeastLitModule(pl.LightningModule):
 
         def lr_lambda(epoch):
             if epoch < warmup_epochs:
-                # 线性 warmup: 0 → 1
+                if lr_schedule == 'wsd':
+                    return (epoch + 1) / warmup_epochs
                 return epoch / max(warmup_epochs, 1)
             if lr_schedule == 'wsd' and epoch < decay_start:
                 # WSD 稳定平台期: 恒定 peak LR = 1.0

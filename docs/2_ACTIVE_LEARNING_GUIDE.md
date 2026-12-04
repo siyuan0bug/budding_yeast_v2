@@ -1,6 +1,19 @@
 # 采样实验运行指南
 
-## R31 共同增量基准
+统一轮式协议的 WSD 预热共 10 个 epoch，第 1 个使用 5e-5，第 10 个达到 5e-4。旧 Power 运行使用从零开始的预热，复用结果时需标明版本。
+
+
+## 30k 三种子主表
+
+从项目目录用 neuralop 环境运行 `scripts/launch/run_common_rounds_gpu03.py`。参数 `--prepare` 生成和核对三个冻结协议、时程及 108 项任务清单，`--dry-run` 打印命令，`--run` 启动正式训练，`--verify` 验收全批结果。GPU 0、3 各至多两个任务，1、2 各一个，加载槽一个，评分槽两个。同时至多两个 ODE 任务，每任务两个 ODE worker。
+
+mutation、lhs 分别使用 seed 42、123、1024 的同一来源划分。每个 seed 和池取训练侧随机排列前 5,000 个 ID 供所有方法共用；第 10 至 100 个 epoch 每十个 epoch 交付 2,500 个名额，共十轮。归一化在初始 5k 冻结，继承主模型和 AdamW。每 epoch 235 步，满额前后各 23,500 步。主成绩用第 101–200 个 epoch 中合成验证损失最优的单模型。轮式聚类敏感度沿用最终预算的 20% 作代表，每轮 600 个代表和 1,900 个有放回名额。
+
+队列及预检放在 `batches/common_rounds_5k_30k_100plus100/`。正式结果根是 `protocol_5k_30k_100plus100/fno/<pool>/<method>_continual_rounds/<profile>/seed_<seed>/`，以上均相对于 experiments/budding_sampling。新运行在 seed 目录保存 train.log、loss.png、history.csv、performance.csv 和 completion.json。eval/ 直接保存逐样本 CSV、分域指标及 126 张 real 预测图。model/ 保存末段验证最优与末次主模型，集成方法另存各辅助成员正式模型及 eval_ensemble/。data/ 保存初始和最终快照、标签访问与方法诊断，生成轨迹按块仅写一次。_state/ 用于恢复，正式产物写入并登记哈希后清理。旧运行沿用原目录。
+
+acquisitions.csv 每个追加名额一行，共 25,000 行。round 与 slot 从 1 开始，slot 包括初始名额，首个追加位置为 5,001。training_row 是最终来源数据集中的零基行号。池选记录 source 池名和 source_row 原池行号（池身份见 data/initial_dataset.json）；生成记录 source 相对块路径和 source_row 块内行号。HGGS 另记 GF/MGS 阶段。有放回抽取保留每次的 slot_factor，最终快照按唯一行合并为实际训练权重。轮次摘要、选模和产物哈希见 completion.json。
+
+## R31 历史 10k 共同增量基准
 
 从本工作树运行 `bash run_sampling_budding.sh continual`。例如以下命令检查 mutation 池的 Low-Rank 配置。正式入口还会读取并校验冻结协议与数据源。
 
@@ -9,20 +22,20 @@ protocol=/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/share
 bash run_sampling_budding.sh continual --protocol "$protocol" --pool mutation --method low_rank --dry-run
 ```
 
-批量入口 `python scripts/launch/run_common_rounds_gpu03.py --dry-run` 可预览两个池 × 三个 seed ×（17 个主表方法＋随机生成对照），共 108 项。
+下述 10k 时程对应历史运行；当前三种子批量入口使用上节的 30k 时程。
 
 同一池和 seed 的方法共用 2,000 个初始 ID、主模型初始化、归一化、验证集和训练时钟。每 948 步调用一次采样器，交付 800 个训练名额后统一可见。十轮后使用全部 10,000 个名额训练 6,320 步。主 FNO 使用 batch 128，累计 15,800 步。输出到 `<method>_continual_rounds`。生成式方法在 LHS 池上另传冻结的 `--lhs-config`。常规池选沿用原方法 ID，其他共同协议入口如下。
 
 | 采样器 | 轮界行为 |
 |---|---|
 | `lev_input` | 固定输入特征，沿用分块 Gram 更新和已选状态，每次交出接下来 800 个唯一 ID。 |
-| `low_rank` | 用当前主 FNO 重算训练侧候选梯度和低秩敏感度，有放回抽 800 次，按各次抽中时的概率计权。 |
-| `clustering_sensitivity` | 公共 2,000 条用于初训并保留。首轮边界确定聚类代表与敏感度分布。每轮纳入 200 个代表，并从其余候选依固定分布有放回抽 600 次。 |
-| `peaks_regression` | 从上一阶段训练集抽参考，用冻结 FNO 对候选流评分，按滚动分位数接受，记录实际扫描量。 |
+| `low_rank` | 在主 FNO 最后隐藏层的投影特征上按 leverage 选 20% 地标，以 RBF 核岭回归估计候选轨迹训练损失，有放回抽 800 次，按各次抽中时的概率计权。 |
+| `clustering_sensitivity` | 公共 2,000 条用于初训并保留。首轮在主 FNO 最后隐藏层的投影特征上聚类，用代表轨迹的逐样本训练损失和平方距离确定敏感度分布。每轮纳入 200 个代表，并从其余候选依固定分布有放回抽 600 次。 |
+| `peaks_regression` | 用上一阶段全体训练样本的最后隐藏特征均值作原型，以当前逐轨迹训练损失乘以候选特征与原型的内积评分，按滚动分位数接受，记录实际扫描量。 |
 | `eracs_regression` | 用当前梯度和非负 OMP 增量追加。原生 ERACS 的变异系数触发和固定容量重选由 `dynamic` 入口保留。 |
 | `hggs_gf_mgs` | 正式主表。前两轮按归一化近邻边界评分，随后三轮按轮末主 FNO 的逐轨迹训练 loss 追加粗池样本，后五轮用 MGS 生成。每轮 800；GF 无独立 pilot。 |
 | `hggs_mgs` | MGS-only 消融。 从公共初始集开始，用上一阶段残差执行 MGS 的交叉与变异。完整 GF 筛选加 MGS 的实验由 `generate --method hggs_projected` 保留。 |
-| `ogas_round` | 依作者发布配置，DDPM 宽度 1,024，每个轮界做 100 次 DDPM 更新及 100 次判别器更新。用已有轨迹训练，在合法候选上投影，按混合比例同步供给 DDPM 和随机提案。作者的异步训练时钟在此改为共同轮界。 |
+| `ogas_round` | DDPM 宽度 1,024 沿用作者配置；每个轮界各做 100 次 DDPM 和判别器更新是本课题的辅助训练预算。作者的 nn_updates=100 用于检查重采样触发时机。用已有轨迹训练，在合法候选上投影，按混合比例同步供给 DDPM 和随机提案。作者的异步训练时钟在此改为共同轮界。 |
 | `oed_temporal`、`random_generate` | 在同一合法生成域按后验评分或随机提出参数。OED 仅在下一轮开始时吸收上一轮观测。 |
 
 每轮新求解的轨迹整批加入训练。批内去重、分位数缓存和多样性选择仍可以使用候选输入及已计算的选择分数。授权读取训练侧候选真值的选择器通过标签账本记录访问。每个有放回抽取名额保留原始 ID 与贡献，最终快照将同一行的贡献合并，`performance.csv` 同列名额、唯一训练轨迹数、主模型更新数。主评测加载 `stream/model.ckpt`（第 121–200 epoch 的合成验证最优），全局验证最优保存于 `stream/global_best.ckpt`，最终权重保存于 `stream/last_weights.ckpt`。辅助成员及 DDPM 开销见 `_state/completion.json`。默认一次连续训练到终点。
@@ -70,7 +83,7 @@ Fission入口仍是其原在线流程；完整池新CLI的跨系统支持不能�
 Sensitivity、Transport、Closure已有Budding初步实验，不代表稳定优于baseline。
 固定池Closure仅8/8000条新增端点来自完整四角，不能把其badcase收益归因于四角机制。
 HGGS旧流程标为hggs_legacy；持续训练修正版本须单独正式运行，不可复用旧成绩。
-Low-Rank梯度能量、PEAKS回归评分、PRE事件屏蔽及OGAS合法投影均需披露任务适配。
+Low-Rank 地标损失插值、PEAKS回归评分、PRE事件屏蔽及OGAS合法投影均需披露任务适配。
 详见[现有原型与局限](history/OURS_IMPLEMENTATION_AND_PORTABILITY_2026-11-19.md)、[HGGS修正](history/HGGS_CONTINUOUS_FIX_2026-11-19.md)。
 
 三种非四角反馈生成原型使用显式`--suite adaptive`，不改变旧suite默认任务；方法、实际实现限制和命令见[反馈生成原型](reference/ADAPTIVE_MUTATION_GENERATION.md)。

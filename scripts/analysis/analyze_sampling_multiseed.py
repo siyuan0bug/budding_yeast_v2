@@ -22,6 +22,7 @@ def main():
     for p in sorted((a.root/'fno').glob('*/*/*/seed_*/eval/global_metrics_denorm.json')):
         d=p.parent.parent;pool,method,profile,seed=d.relative_to(a.root/'fno').parts
         v=json.loads(p.read_text());c=json.loads((d/'config.json').read_text());comp=d/'_state/completion.json'
+        if (d/'completion.json').is_file():comp=d/'completion.json'
         done=json.loads(comp.read_text()) if comp.exists() else {}
         identity=dict(pool=pool,method=method,profile=profile,seed=int(seed[5:]),directory=str(d),metrics_file=str(p))
         assert v['real_mutants']['count']==126

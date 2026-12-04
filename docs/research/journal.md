@@ -6,6 +6,8 @@
 
 ## 接手先读：当前快照
 
+R32 八组已完成，见下文「R32 Power 30k 训练时程筛选」。
+
 正式实现及验证见[主表协议在 master 落地](#r31-主表协议在-master-落地)。当前基线比较以[累计追加主表协议](#r31-累计追加主表协议)为准。下文按日期保留早期方案和已有实验结果。
 
 - 最新进展：**R31 统一 200-epoch Continual WSD 训练协议、官方基线对齐与 `rel_l2_safe` 三 seed 基准重建（进行中，2026-11-28 至 2026-11-29）**——在 R30 锁定三组评测指标与零超参 `rel_l2_safe` 损失后，已完成：① 默认 `BenchmarkConfig.loss='rel_l2_safe'` 及全部损失敏感基线对 `model.criterion.per_sample` 的自动适配；② 将迭代池选基准统一升级为 **200-epoch Continual AL + WSD（Warmup-Stable-Decay）调度**（10 轮×800 从 2k 增至 10k，120 ep 采集稳态 + 80 ep 余弦衰减，0 次权重/优化器重置，固定 `steps_per_epoch=79` 共 15,800 步，全量 90k 候选池，`topk`/`power` 同步 $M=2$ 集成）；③ 按官方论文与官方源码对齐 `HGGS`（50/50 GF/MGS + 10 轮 MGS + `GrowingDataset` 预编码加速）、`OGAS`（`arxiv_v2` 100 步 DDPM + 线程安全确定性 `RatioDiscriminator` + 移除非官方 `ogas_round_projected`）、`ERACS`（NeurIPS 2025 `official_cv` 触发 + `positive=True` OMP）与 `PEAKS`（WSD）；④ 在 `tmux` 会话 `budding_baselines_unified`（GPU 0–3，单卡≤2、总并发≤8、ODE 生成≤2）启动 `mutation` + `lhs` × 3 seeds × 17 基线共 **102 任务**（截至 14:35：**42 已完成 / 8 运行中 / 51 待跑 / 1 失败**，`mutation_s42_generate_ogas_async_projected` 因早期取消试跑残留 `workers=4` 的 `config.json` 触发配置变更保护，非代码 bug）。
@@ -793,3 +795,81 @@ OGAS §5.2 / B.4 按参数提案来源区分池选和 query synthesis；每轮�
 **正式运行状态。** 双池、三 seed、17 个主表基线及 1 个随机生成对照，共 108 项命令已完成 CLI 解析与冻结配置核对。队列预览使用 `python scripts/launch/run_common_rounds_gpu03.py --dry-run`，独立批次目录为 `batches/r31_common_rounds`。本次没有启动正式长跑。[运行指南](../2_ACTIVE_LEARNING_GUIDE.md) · [验证记录](/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification)
 
 在 master 上运行共同协议和原生 HGGS 的两份回归测试，共 26 项通过（含 mutation、LHS 和恢复路径）；仓库审计通过。缩小试验用于验证实现。正式三 seed 的预测精度仍待实际训练评估。
+
+## Power 对 mutation 轨迹的拟合诊断（2026-12-01）
+
+使用已有 seed 42 权重，以 real 参考集统一近常量通道尺度。最终训练集随机 512 条中 506 条 bVRMSE ≤ 0.50，同池留出 512 条中 403 条达标，real 为 97/126。三个 seed 的官方合成留出结果各为 4004、4040、4026/5000（42、123、1024）。三 seed 共同未达标的 18 株中，seed 42 仅 5 株预测对分裂次数。按标准化参数和初值取最近训练行，18 株对应的近邻全部达标，但仅 5 株与近邻表型组一致。结果提示需检查动力学泛化，尚不能确定根因。逐株记录见 [pairs.csv](/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/power_diagnosis/pairs.csv)。
+
+### WSD 预热修正与 Power 冷启动对照核查
+
+正式 WSD 从第一轮训练即使用正学习率，十个 epoch 等间隔从 5e-5 升到 5e-4。历史 mutation Power seed 42 的 history.csv 记录首轮为 0。该运行保留了完整的 10,000 个唯一行号，前 2,000 项与初始快照一致。主模型只保留验证最优（epoch 199）及末次（epoch 200）权重。第 120 个 epoch 的验证损失为 0.116583，末段最优为 0.105051；没有对应第 120 个 epoch 的权重，不能直接从该点做严格配对。若重放历史前段，应沿用历史预热和选集顺序，并核验第 120 个 epoch 的日志；两条末段分支应使用同一学习率序列、样本顺序及全新优化器。本次未产生冷启动对照成绩。
+
+### Power 满额训练的权重与归一化配对实验
+
+mutation seed 42 固定历史选集与顺序，在 GPU 3 重放主模型的 120 个 epoch。A 继承权重并冻结初始 2k 统计，B 使用同一种子初始化并冻结统计，C 继承权重并在最终 10k 上重算统计。三组各使用全新 AdamW、同顺序和 6,320 次更新。选模在同一初始 2k 坐标下计算合成验证损失，另存第 200 epoch 终点。启动时归档源码与历史清单中 296 项哈希一致。运行日志与分支结果位于[实验目录](/data/zsy/budding_yeast/experiments/budding_sampling/batches/power42_reset_norm)。
+
+### Power 满额配对实验结果（2026-12-02）
+
+mutation seed 42，第 120 epoch 重放验证损失与历史均为 0.1165826321。三个分支均完成 6,320 步。按共同合成验证选模，A（继承＋2k）、B（冷启动＋2k）、C（继承＋10k）的验证损失依次为 0.103919、0.110670、0.103961；real 达标数 96、97、96，分裂次数正确数 91、69、94。固定 epoch 200 时达标数 96、95、96，分裂次数正确数 94、68、94。当前证据支持在此预算下继承权重，满额重算统计未见整体收益。仅一个种子，三组末段均新建优化器。[实验产物](/data/zsy/budding_yeast/experiments/budding_sampling/batches/power42_reset_norm)。
+
+### 满额权重与归一化对照汇总（2026-12-02）
+
+Power 三个种子与 Random 两个种子全部完成，第 120 epoch 的重放验证损失逐次等于历史值。按各运行的合成验证最佳 checkpoint，五次等权平均 real 达标数 A/B/C 为 95.2/92.8/95.2，mutation 合成达标数为 4010.4/3964.8/4006.4（每次 5000 条），跨池 LHS 各组均为零。A 为继承并冻结初始统计，B 为冷启动并冻结统计，C 为继承并重算统计。按方法比较时只配对共同种子 42、123。[两种 checkpoint、三个测试域的完整结果](/data/zsy/budding_yeast/experiments/budding_sampling/batches/terminal_ablation_comparison/all_results.csv)。
+
+### 满额阶段采用方案 A，下一步研究采样时程
+
+后续以已验证的 A 为满额训练口径：主 FNO 继承权重，继续使用公共初始 2k 拟合的归一化，满额时新建 AdamW 并按规定末段学习率训练。此前正式 continual 入口跨阶段保留优化器状态，历史结果需标明口径；A/B/C 实验本身未比较优化器状态继承。下一步先以 Random 和 Power 比较达到 10k 的时点、追加批次数和末段训练预算，记录精度及墙钟时间。当前尚未证实时程是 real 误差的主因。
+
+### Power 数量与时程交叉实验（2026-12-02）
+
+mutation、seed 42、公共 2k、200 epoch。10k 上交叉比较 80/100/120 epoch 满额与 5/10/20 次追加；另在 120 epoch 满额、10 次追加下比较 10k 至 50k 五档预算。两类共享 10k 对照，共 13 项。各规模每 epoch 更新 ceil(预算/128)，按当前轮两个成员实时评分，末段保留权重及初始归一化、清空 AdamW 状态。归档训练源和调度器位于[实验批次](/data/zsy/budding_yeast/experiments/budding_sampling/batches/power_budget_schedule_s42)。本条记录启动设计，精度待完成后核验。
+
+### Power 时程和规模实验完成（2026-12-02）
+
+13 个训练完成标记和末段更新数核验通过。mutation seed 42 的 9 个 10k 时程 real 达标范围为 92–98/126，80 epoch 满额、追加 10 次的合成验证损失最低。固定 120 epoch 满额、追加 10 次，10k–50k 达标为 96、106、110、113、113，mutation 测试达标为 4043、4325、4482、4570、4628。各组合 LHS 跨池达标为零。扩大预算同时增加更新次数。尾批监督器在接管进程退出时因 returncode 属性缺失中断状态写入，训练子进程独立完成；已从完成产物校正队列状态。[完整主模型对照](/data/zsy/budding_yeast/experiments/budding_sampling/batches/power_budget_schedule_s42/power_all_13_comparison.xlsx)。
+
+### 40k 满额归一化逐株复验
+
+历史 10k A/C 合成验证最优 checkpoint 的五套逐株配对共 630 个观测。A 未达标的 154 个观测中 C 的 bVRMSE 有 69 个下降，均未穿过 0.50 阈值。为检验此结论能否推广到大选集，启动 Power mutation seed 42 的 40k 分支实验：复用本批实际逐轮选择顺序，重放 120 epoch 后分流，继续 80 epoch，新 AdamW，相同抽样及共同验证尺度。并对 126 株绘制真值、A、C 叠图。40k 结果以批次完成标记为准。[实验目录](/data/zsy/budding_yeast/experiments/budding_sampling/batches/power40k_ac42)
+
+40k 配对实验完成。满额前重放验证损失与原记录一致（0.08177795）。A/C 最佳 checkpoint 的 real 均为同一批 112/126 达标，平均 bVRMSE 为 0.2447/0.2450；固定 epoch 200 仍无阈值穿越。六株持续 bad case 全部仍未达标。76 号在两种选模方式下均下降约 0.032，仍高于 0.50。原规模扫描的 113/126 与这次共同选模实验分别报告。[逐株配对](/data/zsy/budding_yeast/experiments/budding_sampling/batches/power40k_ac42/40k_pairs.csv) · [叠图](/data/zsy/budding_yeast/experiments/budding_sampling/batches/power40k_ac42/ac_figures)
+
+### R31 代表样本损失与隐藏层表征（2026-12-03）
+
+Clustering Sensitivity 改用初训 FNO 最后隐藏层的投影特征。Low-Rank 按 Cohen-Addad 等 §4.2 的主实验用 leverage 地标、任务损失和 RBF 核岭回归。酵母默认使用最高 32 维子空间的 leverage、20% 地标、数据尺度核宽、岭系数 0.001、γ=λ=0。旧梯度能量和输入空间聚类成绩属于历史实现。当前变更仅涉及选择器，尚无新 30k 成绩。
+
+### R31 统一队列 18 项复核（2026-12-03）
+
+核对对象为 run_common_rounds_gpu03.py 的 17 个 baseline 和随机生成对照。以 42、123、1024 为 seed，在相同的小型输入上分别运行本地选择核和作者选择核，Power、LCMD、MaxDist、BAIT（含 posterior 变换）与 VeSSAL 的 penultimate 分支均得到相同的有序选样索引。此项核对仅覆盖选择步骤。PEAKS 的梯度内积是轨迹回归评分，ERACS 主表是累计追加 OMP；HGGS 的共同起点版本限定十轮。Low-Rank 与聚类敏感度按前节的新版实现评价。
+
+更正 OGAS 配置来源：作者 active_sampling_server.py 用 nn_updates 控制检查重采样的间隔，ogas_breeder.py 另用 max_epoch_per_epoch 限制两次收集间的 DDPM 训练批数。轮式版本每轮各 100 次 DDPM 和判别器更新是本课题的预算。统一队列默认冻结协议终点仍为 10k。独立 Power 规模扫描在 mutation seed 42 的 30k 完成记录为 47,000 次更新、冻结初始统计、零重置。此次复核仅运行 CPU 诊断。
+
+CPU 验收共 95 项通过，含轮式断点续训、生成器及标签权限测试。[81 项机制和训练流程测试](../../../scratch/r31_baseline_fidelity_20261203/core.log) · [14 项池选及权重测试](../../../scratch/r31_baseline_fidelity_20261203/pool.log)
+
+### R31 PEAKS 无类别回归评分
+
+每轮使用当前模型在轮初全部训练样本上的最后隐藏层均值作原型。候选分数为当前训练 criterion.per_sample 与候选隐藏特征到原型的有符号内积之积。标签访问限于训练侧真实轨迹；无需表型。原生流式入口在参考刷新节点使用同一规则。旧梯度内积成绩属于历史版本。
+
+## R32 Power 30k 训练时程筛选
+
+2026-12-03 启动，使用独立批次 /data/zsy/budding_yeast/experiments/budding_sampling/batches/power_30k_design_r32，tmux 会话 power30k_r32。目标是在 30k 下比较初始集、追加批数、拿满时点和训练期长度。种子 42 的基准为 2k 起步、每 12 epoch 加 2,800 条、第 120 epoch 拿满、总计 200 epoch。单因素对照依次改为 4k 起步、5 次追加、第 80 epoch 拿满或总计 260 epoch。种子 123 的基准可提前并行。初始集为同一随机排列的前缀。方案 A 保留权重、AdamW 和初始统计，200/260 两组共享第 120 epoch 完整双成员状态。所有组每 epoch 235 步。
+
+各组在满额阶段按自身合成验证 loss 选主模型，再在同 seed 公共 2k 坐标系上换算合成验证 loss 比较。自动排队的效率取舍为相对最低 loss 在 1% 内优先耗时短者；并发干扰会影响墙钟比较。第六组组合有效改动，组合已测时补 20 次追加。第八组选 seed 42 的最佳非基准候选与 seed 123 基准配对。此为探索性筛选，最终保留何种协议待跨 seed 结果判定。真实与合成测试仅报告。批次 manifest.json 记录设计，status.json 记录实时状态。
+
+### R32 完成结果
+
+八份 completion 和实际配置已核对。第六组实际为 seed 42、4k 起步、10 × 2,600、第 80 epoch 拿满、260 epoch，第八组在 seed 123 重复。队列最后一次循环重算了第六组的计划字段，status.json 中的 20 次追加与磁盘完成记录不符；本批未实测 20 次追加。上述组合相对各自基准的共同验证损失从 0.07450、0.07180 降到 0.06819、0.06906；mutation 测试达标从 4480、4494 到 4539、4508。real 平均 bVRMSE 两 seed 改善，达标从 110、106 到 108、108。全部八组 real 达标超过 100，跨域 LHS 均为 0/5000。模型更新从 47,000 增到 61,100。4k 起步、第 80 epoch 拿满、总计 200 epoch 的组合未单测。筛选证据限于 Power。主模型完整比较见 /data/zsy/budding_yeast/experiments/budding_sampling/summary/r32_power_30k/metrics.csv。
+
+### R32 后续主表时程决定
+
+统一从同池同 seed 的公共 5,000 条起步，在第 10、20、…、100 个 epoch 结束时各追加 2,500 个名额，第 101–200 个 epoch 用完整 30,000 个名额训练并按合成验证选模。batch 128，每 epoch 235 步，共 47,000 次主模型更新。保留模型及优化器状态，归一化只用初始 5k 拟合。5k 取整和 100＋100 是实验设计决定，本条仅记录协议；R32 八组的历史成绩各归其实际设置。
+
+### 30k 三种子正式批次准备（2026-12-04）
+
+在 master 工作树准备 17 个主表方法及随机生成对照，按 mutation、lhs 两池和 42、123、1024 三个种子排列，共 108 项。已比对三个旧协议的完整候选排列及留出集，新初始集取同一排列前 5,000 条。108 条命令已通过 CLI 预检。本次只作准备和 CPU 验证，尚无新协议正式训练结果。产物清单、损失图、进度日志及验收规则见采样实验指南「30k 三种子主表」；批次证据为 batches/common_rounds_5k_30k_100plus100/plan.json 和 preflight_summary.json。
+
+轮式聚类敏感度按终点的 20% 分配聚类代表，即全程 6,000 个、每轮 600 个，余下每轮 1,900 个为敏感度抽样名额。曲线按初始集冻结统计标示，第 101–200 epoch 的验证最优为正式选模。源目录中既有方法仍按各自注明的轨迹回归、同步轮界或增量追加适配解释。
+
+预检核对了 108 个不同输出路径及六份池划分，每份 90,000 个训练侧候选、5,000 个验证和 5,000 个测试样本。首次联测中两项 HGGS 用例因修改期间的源码身份保护退出；固定最终源码后，持续训练套件 21 项全部通过，包括这两项。另验收了 30k 聚类代表配额以及故意缺一张 real 图时的拒收。正式 GPU 作业启动数为零。
+
+R32 批实验准备：后续共同轮式实验采用精简结果布局，逐名额采样记录见 acquisitions.csv，生成样本定位到数据块及块内行号。完成标记、历史和汇总放在 seed 根目录，训练恢复文件在成功发布后清理。历史运行保留原布局。108 项启动命令已 dry-run。

@@ -4,20 +4,16 @@ No author-specific implementation was located: this is a paper reimplementation.
 Native replacement/importance weights and unweighted WOR adaptation are distinct.
 """
 import numpy as np
-import torch
 from sklearn.cluster import KMeans
 
-from ..contracts import PoolInputs, SamplingResult
-from .regression import criterion_per_sample
+from ..contracts import SamplingResult
+from .regression import queried_losses
 
 
 def distribution(context, clusters=None):
     if context.label_reader is None:
         raise PermissionError('Center-loss sensitivity requires explicit label queries')
-    x = np.concatenate((context.pool.params, context.pool.initial), axis=1)
-    scale = x.std(0)
-    scale[scale < 1e-8] = 1.
-    x = ((x - x.mean(0)) / scale).astype(np.float32)
+    x = context.predictor.features(context.pool, context.sketch_dim, latent=True)
     if clusters is None:
         clusters = min(128, max(2, int(np.sqrt(len(x)))), len(x))
     estimator = KMeans(n_clusters=clusters, random_state=context.seed,
@@ -33,12 +29,7 @@ def distribution(context, clusters=None):
         representatives.append(representative)
         # Use the actual queried representative as c_i, not an unqueryable mean.
         distance[members] = ((x[members] - x[representative]) ** 2).sum(1)
-    representative_view = PoolInputs(context.pool.ids[representatives],
-        context.pool.params[representatives], context.pool.initial[representatives])
-    targets = context.predictor.normalization.targets(context.label_reader(representative_view.ids)['data'])
-    prediction = torch.cat([value for _, value in context.predictor.batches(representative_view)])
-    center_loss_t, loss_metric = criterion_per_sample(context.predictor, prediction, targets)
-    center_loss = center_loss_t.detach().cpu().numpy()
+    center_loss, loss_metric = queried_losses(context, representatives)
     loss_by_cluster[present] = center_loss
     holder = .1
     scores = loss_by_cluster[assignments] + holder * distance
@@ -51,7 +42,7 @@ def distribution(context, clusters=None):
         probabilities = scores / scores.sum()
         degeneracy = None
     return probabilities, representatives, dict(holder=holder, center_loss_metric=loss_metric,
-        center_queries=representative_view.ids.tolist(), degeneracy=degeneracy)
+        center_queries=context.pool.ids[representatives].tolist(), degeneracy=degeneracy)
 
 
 def select(context, budget, name):
@@ -83,7 +74,7 @@ def select(context, budget, name):
     return SamplingResult(context.pool.ids[indices], weights=weights,
         probabilities=probabilities[indices], diagnostics=dict(
             source='Axiotis2024 Algorithm1 and experimental representative-center adaptation',
-            source_type='paper_reimplementation', embedding='candidate input Z-score',
+            source_type='paper_reimplementation', embedding='projected FNO last hidden layer',
             center_loss_metric=loss_metric,
             z=2, holder_lambda=holder, representative_queries=context.pool.ids[representatives].tolist(),
             draw_slots=int(budget), unique_draw_inputs=len(indices), replacement=native,

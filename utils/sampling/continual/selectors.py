@@ -7,7 +7,7 @@ import numpy as np
 from ..baseline.authors import leverage_steps
 from ..baseline.clustering_sensitivity import distribution
 from ..baseline.eracs import weighted_omp
-from ..baseline.peaks import PEAKSStream
+from ..baseline.peaks import PEAKSStream, mean_hidden, candidate_scores
 from ..baseline.regression import gradient_bank
 from ..contracts import PoolInputs
 from ..registry import select
@@ -33,9 +33,10 @@ def gradients(ctx, view):
 
 
 class RoundSelector:
-    def __init__(self, method, total_new, seed, directory):
+    def __init__(self, method, total_new, seed, directory, *, initial_budget=0):
         self.method = method
         self.total_new = total_new
+        self.final_budget = initial_budget + total_new
         self.seed = seed
         self.directory = directory
         self.lev = None
@@ -58,19 +59,19 @@ class RoundSelector:
         if self.method == 'clustering_sensitivity':
             return self.cluster(ctx, count, used, rng)
         if self.method == 'peaks_regression':
-            refs = rng.choice(len(ctx.train.inputs.ids), min(64, len(ctx.train.inputs.ids)), replace=False)
             stream = PEAKSStream()
-            stream.set_reference(gradients(ctx, subset(ctx.train.inputs, refs)), used)
+            stream.set_reference(mean_hidden(ctx.predictor, ctx.train.inputs), used)
             rows = []
             batch = ctx.predictor.batch_size
             order = np.random.default_rng(ctx.seed + 1).permutation(len(ctx.pool.ids))
             for start in range(0, len(order), batch):
                 view = subset(ctx.pool, order[start:start+batch])
-                for row, gradient in zip(view.ids, gradients(ctx, view)):
-                    if stream.decide(gradient)[0]:
+                for row, score in zip(view.ids, candidate_scores(ctx.predictor, view, ctx.label_reader, stream.anchor), strict=True):
+                    if stream.decide(score)[0]:
                         rows.append(int(row))
                     if len(rows) == count:
-                        return rows, np.ones(count), {'scanned': stream.decisions}
+                        return rows, np.ones(count), {'scanned': stream.decisions, 'reference_count': len(ctx.train.inputs.ids),
+                            'criterion': type(ctx.predictor.members[0].criterion).__name__, 'scoring': 'loss_hidden_prototype_v1'}
             raise ValueError('PEAKS exhausted the candidate stream before filling the round')
         if self.method == 'eracs_regression':
             indices, weights, details = weighted_omp(gradients(ctx, ctx.pool), count, seed=ctx.seed)
@@ -84,9 +85,8 @@ class RoundSelector:
         return result.ids, np.ones(count), result.diagnostics
 
     def cluster(self, ctx, count, used, rng):
-        # Half as many centers as initial rows would be wrong here: C.1
-        # allocates 20% of the FINAL budget to centers (1/4 of new slots).
-        n_centers = max(1, round(self.total_new / 4))
+        # Appendix C.1 reserves one fifth of the final budget for representatives.
+        n_centers = min(self.total_new, max(1, round(self.final_budget / 5)))
         path = self.directory / 'cluster_distribution.npz'
         if not path.exists():
             if used:

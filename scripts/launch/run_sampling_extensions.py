@@ -207,6 +207,7 @@ def validate_result(task):
     if not task.get('result_directory'):raise ValueError('Child exited without a result directory')
     directory=Path(task['result_directory']);evaluation=directory/'eval'
     marker=directory/('_state/state.json' if task['kind']=='run' else '_state/completion.json')
+    if (directory/'completion.json').is_file():marker=directory/'completion.json'
     state=json.loads(marker.read_text());state=state.get('completion',state)
     if state.get('status')!='complete':raise ValueError('Missing completed workflow state')
     metrics=json.loads((evaluation/'global_metrics_denorm.json').read_text())

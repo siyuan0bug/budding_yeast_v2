@@ -88,6 +88,7 @@ def test_criterion_head_gradients_and_baselines_adapt_to_any_training_loss():
         member=SimpleNamespace(criterion=criterion)
         predictor=SimpleNamespace(
             members=[member],
+            features=lambda view, dimension, latent: params[view.ids] if latent else None,
             normalization=SimpleNamespace(targets=lambda y:torch.as_tensor(y,dtype=torch.float32)),
             batches=lambda view:[(0,pred_tensor[view.ids])],
         )
@@ -117,29 +118,63 @@ def test_criterion_head_gradients_and_baselines_adapt_to_any_training_loss():
         np.testing.assert_array_equal(hggs_policy.controller.high,np.argsort(expected_diff,kind='stable')[-2:])
 
 
-def test_low_rank_formula_has_defined_basis_loss_and_native_weighted_estimator():
-    x=np.array([[3.,0.,0.],[0.,2.,0.],[0.,0.,1.],[1.,1.,1.]])
-    scores,details=sensitivity_scores(x,rank=2,gamma=5,lam=1,xi=.01)
-    _,_,basis=np.linalg.svd(x,full_matrices=False);coefficient=x@basis[:2].T
-    residual=np.sum((x-coefficient@basis[:2])**2,axis=1)
-    np.testing.assert_allclose(scores,6*np.sum(coefficient**2,1)+5*2*.01+residual)
-    assert details['basis_queries_to_ode']==0
-    p=scores/scores.sum();loss=np.arange(1,5.)
-    assert np.sum(p*loss/(len(loss)*p))==pytest.approx(loss.mean())
+def test_low_rank_interpolates_only_queried_landmark_losses(monkeypatch):
+    from sklearn.kernel_ridge import KernelRidge
+    from budding_yeast_v2.utils.sampling.baseline import low_rank
+    x = np.random.default_rng(17).normal(size=(35, 6))
+    labels = np.linspace(.1, 3., len(x))
+    queries = []
+    def read_losses(context, positions):
+        queries.extend(positions)
+        return labels[positions], 'SafeRelativeL2Loss'
+    monkeypatch.setattr(low_rank, 'queried_losses', read_losses)
+    context = SimpleNamespace(seed=42, pool=SimpleNamespace(ids=np.arange(len(x))))
+    scores, details = sensitivity_scores(x, context=context)
+    assert len(set(queries)) == len(queries) == 7
+    model = KernelRidge(kernel='rbf', alpha=details['ridge'], gamma=1/details['rbf_scale'])
+    expected = model.fit(x[queries], labels[queries]).predict(x)
+    np.testing.assert_allclose(scores, np.maximum(expected, 0.), atol=1e-10)
+
+
+def test_peaks_global_hidden_mean_and_switching_training_criterion():
+    from budding_yeast_v2.utils.sampling.baseline.peaks import mean_hidden, candidate_scores
+    from budding_yeast_v2.utils.training.losses import SafeRelativeL2Loss, MSEOnlyLoss
+    inputs = SimpleNamespace(ids=np.arange(3))
+    hidden = torch.tensor([[[1., 0.]], [[3., 2.]], [[2., 1.]]])
+    targets = torch.tensor([[[1., 2.]], [[0., 4.]], [[2., 2.]]])
+    predicted = targets + 1
+    def batches(view, latent=False):
+        values = hidden if latent else predicted
+        for i in range(0, len(view.ids), 2):
+            yield i, values[view.ids[i:i+2]]
+    member = SimpleNamespace(criterion=None)
+    predictor = SimpleNamespace(members=[member], batches=batches, device='cpu',
+                                normalization=SimpleNamespace(targets=torch.as_tensor))
+    anchor = mean_hidden(predictor, inputs)
+    np.testing.assert_allclose(anchor, [2., 1.])
+    reader = lambda ids: {'data': targets[ids]}
+    for criterion in (MSEOnlyLoss(), SafeRelativeL2Loss(seq_len=2)):
+        member.criterion = criterion
+        scores = list(candidate_scores(predictor, inputs, reader, anchor))
+        expected = criterion.per_sample(predicted, targets) * torch.tensor([2., 8., 5.])
+        np.testing.assert_allclose(scores, expected)
+    member.criterion = None
+    with pytest.raises(ValueError, match='active training criterion'):
+        list(candidate_scores(predictor, inputs, reader, anchor))
 
 
 def test_peaks_percentile_cache_refresh_and_signed_kernel_reference():
     from scipy.stats import percentileofscore
-    stream=PEAKSStream(25,refresh=2,cache_capacity=3);stream.set_reference([[1.,0.]],0)
+    stream=PEAKSStream(25,refresh=2,cache_capacity=3);stream.set_reference([1.,0.],0)
     history=[]
     for score in (2.,2.,-1.,5.,0.):
         history=(history+[score])[-3:]
-        accepted,report=stream.decide([score,0.])
+        accepted,report=stream.decide(score)
         assert report['percentile']==pytest.approx(percentileofscore(history,score))
         assert accepted==(report['percentile']>=75)
     other=PEAKSStream();other.load_state_dict(deepcopy(stream.state_dict()))
-    assert other.decide([3.,0.])==stream.decide([3.,0.])
-    stream.set_reference([[0.,2.]],2);assert not stream.cache and stream.reference_step==2
+    assert other.decide(3.)==stream.decide(3.)
+    stream.set_reference([0.,2.],2);assert not stream.cache and stream.reference_step==2
 
 
 def test_eracs_spectral_covariance_and_weighted_omp_gradient_objective():
@@ -192,11 +227,11 @@ def test_low_rank_full_weighted_pilot_selection_training_eval_and_cache(tmp_path
     root=protocol(tmp_path)
     output=run_experiment(root,'mutation','low_rank',tmp_path/'runs',diagnostic_only=True)
     state=json.loads((output/'_state/state.json').read_text())
-    assert state['completion']['status']=='complete' and state['completion']['unique_labels_accessed']>8
+    assert state['completion']['status']=='complete' and state['completion']['unique_labels_accessed']>=state['completion']['unique_training_inputs']
     assert state['completion']['pilot_training_inputs']==4
     assert state['completion']['historical_training_inputs']>=state['completion']['unique_training_inputs']
     selection=json.loads((output/'_state/one_shot.json').read_text())
-    assert selection['diagnostics']['basis_queries_to_ode']==0 and selection['diagnostics']['draw_slots']==8
+    assert len(selection['diagnostics']['landmark_ids']) >= 1 and selection['diagnostics']['lambda_']==0 and selection['diagnostics']['draw_slots']==8
     assert (output/'eval/global_metrics_denorm.json').exists()
     assert not list(output.rglob('*.npz'))
     assert run_experiment(root,'mutation','low_rank',tmp_path/'runs',diagnostic_only=True)==output

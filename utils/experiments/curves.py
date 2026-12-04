@@ -83,7 +83,7 @@ class TrainingCurveLogger:
         dpi: int = 300,
         ax=None,
         physical_label=None,
-        checkpoint_info=None,
+        checkpoint_info=None, mark_physical_minimum=True,
     ) -> Optional[plt.Figure]:
         """Generate a single-panel consolidated loss curve figure."""
         if not self.has_data():
@@ -208,7 +208,7 @@ class TrainingCurveLogger:
 
         # Keep curves unobscured; exact values remain in history.csv/train.log.
         # Preserve the validation epoch marker without an overlaid summary box.
-        if np.any(valid_denorm) and physical_label:
+        if mark_physical_minimum and np.any(valid_denorm) and physical_label:
             best = int(np.nanargmin(test_real_denorm))
             ax1.axvline(epochs[best], color=c_denorm_l2, ls=':', alpha=.5)
 
@@ -445,19 +445,25 @@ def _round_panel(ax, history, title, context=None):
             lr=row['lr'])
     subtitle=' | '.join(f'{key}: {context[key]}' for key in
         ('model','loss','pool','method','seed') if key in context)
-    subtitle+='\nNormalization refitted on cumulative synthetic training; compare physical bVRMSE / SafeRelL2 across rounds'
-    criterion=[row.get('val_error',row.get('val_macro_rel_l2',float('nan'))) for row in history]
+    window_start = context.get('final_window_start')
+    if window_start is None:
+        subtitle+='\nNormalization refitted on cumulative synthetic training; compare physical bVRMSE / SafeRelL2 across rounds'
+    else:
+        subtitle+=f'\nFrozen initial-train normalization | Best validation checkpoint from epoch {window_start}'
+    eligible = [row for row in history if window_start is None or row['epoch'] >= window_start]
+    eligible = [(row['epoch'],row.get('val_error',row.get('val_macro_rel_l2',np.nan))) for row in eligible]
+    eligible = [(epoch,value) for epoch,value in eligible if np.isfinite(value)]
     checkpoint_info=None
-    if np.isfinite(criterion).any():
-        index=int(np.nanargmin(criterion))
-        checkpoint_info=(checkpoint_name,criterion[index],history[index]['epoch'])
-        ax.axvline(history[index]['epoch'],color='#607d8b',ls=':',alpha=.5)
+    if eligible:
+        epoch,value=min(eligible,key=lambda item:item[1])
+        checkpoint_info=(checkpoint_name,value,epoch)
+        ax.axvline(epoch,color='#607d8b',ls=':',alpha=.65,label=f'Best validation (epoch {epoch})')
     if 'training_rows' in context:title+=f" | {context['training_rows']:,} synthetic training samples"
     right_label=('Test Real Mutants Bounded VRMSE (Denorm Physical)' if has_real_bvrmse
                  else physical_name if (physical and not has_real) else None)
     curve.plot(ax=ax,title=title,subtitle=subtitle,
         physical_label=right_label,
-        checkpoint_info=checkpoint_info if has_real else None)
+        checkpoint_info=checkpoint_info if has_real else None, mark_physical_minimum=window_start is None)
     # Keep the original five-curve panel unobscured; LR stays in log/history.
     warmup=context.get('warmup',0)
     if warmup:ax.axvspan(1,warmup,color='#999999',alpha=.08)

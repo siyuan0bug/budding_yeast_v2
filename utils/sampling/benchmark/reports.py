@@ -28,6 +28,8 @@ def save_progress_reports(directory,records,histories,contexts,round_dir):
                                  values.get('six_group_accuracy',''),values.get('division_count_mae',''),
                                  m['Relative L2'],m['MSE'],m['Correlation'],*(row[key] for key in budget_fields)))
     # Atomic link update, no copies of final figures, CSVs or trajectories.
+    if Path(round_dir) == directory:
+        return
     temporary=directory/'._eval_next'
     temporary.unlink(missing_ok=True)
     temporary.symlink_to(os.path.relpath(Path(round_dir)/'eval',directory),target_is_directory=True)

@@ -1,4 +1,5 @@
 """PEAKS streaming acquisition and ERACS reselection, independent of fit/eval."""
+from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -11,9 +12,18 @@ from budding_yeast_v2.utils.evaluation.checkpoints import Predictor
 from budding_yeast_v2.utils.experiments.logging import log_event
 from budding_yeast_v2.utils.experiments.resources import resource_slot
 from ..baseline.regression import gradient_bank,subset
-from ..baseline.peaks import PEAKSStream
+from ..baseline.peaks import PEAKSStream, mean_hidden, candidate_scores
 from ..baseline.eracs import gradient_cv,gradient_snr,weighted_omp
 from .dataset import ResidentDataset
+
+
+@contextmanager
+def preserve_training_mode(model):
+    was_training = model.training
+    try:
+        yield
+    finally:
+        model.train(was_training)
 
 
 DYNAMIC_METHODS=('peaks_regression','eracs_regression','random_stream','random_dynamic')
@@ -31,7 +41,7 @@ class DynamicConfig:
     selection_percent: float = 10.
     refresh_steps: int = 500
     cache_capacity: int = 20000
-    reference_rows: int = 64
+    reference_rows: int = 64  # Legacy config field; PEAKS now uses the entire resident set.
     stream_batch: int = 64
     max_scans_per_addition: int = 10000
     check_every: int = 5
@@ -106,19 +116,23 @@ class DynamicSelection(Callback):
 
     def acquire(self,model,count):
         if count<=0:return []
-        with resource_slot('scoring','dynamic streaming selection'):
-            if self.method=='peaks_regression' and (self.stream.anchor is None or self.steps%self.config.refresh_steps==0):
-                refs=self.rng.choice(self.dataset.rows,min(self.config.reference_rows,len(self.dataset.rows)),replace=False)
-                self.stream.set_reference(self.gradients(model,refs),self.steps)
+        with resource_slot('scoring','dynamic streaming selection'), preserve_training_mode(model):
+            predictor = self.predictor(model) if self.method=='peaks_regression' else None
+            if predictor is not None and (self.stream.anchor is None or self.steps%self.config.refresh_steps==0):
+                refs=subset(self.inputs,[self.pool_lookup[int(row)] for row in self.dataset.rows])
+                self.stream.set_reference(mean_hidden(predictor,refs),self.steps)
             selected=[];scanned=0
             while len(selected)<count:
                 remaining=np.setdiff1d(self.inputs.ids,np.r_[self.dataset.rows,selected])
                 if not len(remaining):raise RuntimeError('PEAKS source exhausted before budget')
                 rows=self.rng.choice(remaining,min(self.config.stream_batch,len(remaining)),replace=False)
-                gradients=self.gradients(model,rows) if self.method=='peaks_regression' else None
-                for i,row in enumerate(rows):
+                scores = None
+                if predictor is not None:
+                    view = subset(self.inputs, [self.pool_lookup[int(row)] for row in rows])
+                    scores = candidate_scores(predictor, view, self.oracle.scoring_reader, self.stream.anchor)
+                for row in rows:
                     scanned+=1
-                    accept=True if gradients is None else self.stream.decide(gradients[i])[0]
+                    accept=True if scores is None else self.stream.decide(next(scores))[0]
                     if accept:selected.append(int(row))
                     if len(selected)==count:break
                     if scanned>=count*self.config.max_scans_per_addition:

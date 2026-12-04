@@ -29,6 +29,21 @@ def criterion_per_sample(predictor_or_model, prediction, target):
     return (prediction - target).square().flatten(1).mean(1), 'MSE'
 
 
+def queried_losses(context, positions):
+    """Evaluate only the selected training-side representatives in predictor batches."""
+    if context.label_reader is None:
+        raise PermissionError('Representative losses require training-side labels')
+    pool = context.pool
+    view = PoolInputs(pool.ids[positions], pool.params[positions], pool.initial[positions])
+    losses = []
+    for start, predictions in context.predictor.batches(view):
+        rows = view.ids[start:start + len(predictions)]
+        targets = context.predictor.normalization.targets(context.label_reader(rows)['data'])
+        values, metric = criterion_per_sample(context.predictor, predictions, targets)
+        losses.append(values.detach().cpu().numpy())
+    return np.concatenate(losses), metric
+
+
 def relative_head_gradients(prediction, target, hidden, eps=.01):
     if prediction.shape!=target.shape or prediction.shape[::2]!=(hidden.shape[0],hidden.shape[2]):
         raise ValueError('Misaligned regression head tensors')
