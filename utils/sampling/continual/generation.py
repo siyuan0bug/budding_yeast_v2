@@ -1,28 +1,50 @@
-"""Round-controlled query synthesis with frozen feedback and recoverable ODE chunks."""
+"""Round-controlled query synthesis with frozen feedback and recoverable ODE chunks.
+
+Supports two generation modes:
+- 'projected': legacy legal-bank projection via generation/runner.py:_acquire.
+- 'continuous': true pool-free continuous query synthesis (Track 2):
+  * 'lhs': latent [0, 1]^141 with canonical coupled coords -> mixture_ppf -> live ODE.
+  * 'mutation': normalized active varying parameters [0, 1]^d -> canonical IC -> live ODE.
+  Supports ogas_round, breed, hggs_gf_mgs (Surrogate-GF + pool-free MGS), hggs_mgs,
+  oed_temporal (zero-cost UCB search batch -> live ODE), and random_generate.
+"""
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 import json
 import multiprocessing as mp
 import os
+import pickle
 
 import numpy as np
 import torch
 
-from budding_yeast_v2.data.dataset_archive import TrajectoryStore, file_sha256
+from budding_yeast_v2.data.dataset_archive import file_sha256
+from budding_yeast_v2.data.simulation_guards import bounded_ordered_map
+from budding_yeast_v2.data.systems.budding.offline_pool import simulate
+from budding_yeast_v2.utils.experiments.logging import log_event, log_stage
 from budding_yeast_v2.utils.experiments.resources import resource_slot
+from ..baseline.breed import BreedConfig, BreedController
+from ..baseline.hggs import HGGSConfig, MultigridGenetic
+from ..baseline.oed import BayesianOED, OEDConfig, temporal_informativeness
 from ..baseline.ogas import ConditionalOGAS, OGASConfig
 from ..baseline.regression import criterion_per_sample
 from ..benchmark.protocol import child_seed, effective_signatures
+from ..benchmark.runner import _json_safe
 from ..contracts import QueriedTraining
 from ..generation.async_queries import query_costs
 from ..generation.domain import FrozenBuddingDomain, feature_inputs, project_legal_targets
 from ..generation.policies import GenerationPolicy
-from ..generation.runner import _acquire, _view, worker_lifecycle
+from ..generation.runner import _acquire, _commit, _view, worker_lifecycle
 from ..generation.storage import GeneratedTrainingStore
+from .continuous_domain import ContinuousBuddingDomain
 
-GENERATORS = {'hggs_gf_mgs', 'hggs_mgs', 'ogas_round', 'oed_temporal', 'random_generate'}
+GENERATORS = {'hggs_gf_mgs', 'hggs_mgs', 'ogas_round', 'oed_temporal', 'breed', 'random_generate'}
+SIM_CHUNK_SIZE = 128
 
 
 class FrozenPolicy(GenerationPolicy):
+    """Legacy legal-bank projection policy for generation_mode='projected'."""
+
     def __init__(self, name, initial, truth, seed, device, domain, bank_size):
         base = {'hggs_gf_mgs': 'hggs_projected', 'hggs_mgs': 'hggs_projected', 'ogas_round': 'random_generate'}.get(name, name)
         super().__init__(base, initial, truth, seed, device=device)
@@ -30,6 +52,7 @@ class FrozenPolicy(GenerationPolicy):
         self.bank_size = bank_size
         self.reference_flags = [True] * len(initial.ids)
         self.ogas = name == 'ogas_round'
+        self.breed = False
         if self.ogas:
             # Published OGAS breeder configuration: model_dim and nn_updates.
             config = OGASConfig(width=1024, updates=100)
@@ -95,41 +118,434 @@ class FrozenPolicy(GenerationPolicy):
         self.proposals_this_round = state['proposals_this_round']
 
 
+class ContinuousPolicy:
+    """Pool-free continuous query synthesis policy operating directly in ContinuousBuddingDomain."""
+
+    def __init__(self, name, initial, truth, seed, device, domain):
+        self.name = name
+        self.seed = int(seed)
+        self.rng = np.random.default_rng(self.seed)
+        self.domain = domain
+        self.device = device
+        self.ogas = name == 'ogas_round'
+        self.breed = name == 'breed'
+        self.hggs = name in ('hggs_gf_mgs', 'hggs_mgs')
+        self.oed = name == 'oed_temporal'
+        self.reference_flags = [True] * len(initial.ids)
+        self.observed = len(initial.ids)
+        self.prepared_target = None
+        self.proposals_this_round = 0
+        self.channel_scale = np.maximum(np.asarray(truth, dtype=np.float64).std((0, 2)), 1e-3)
+        self.oed_config = OEDConfig()
+        u_init = domain.encode(initial.params, rng=self.rng)
+        self.controller = None
+        if self.ogas:
+            self.controller = ConditionalOGAS(u_init, self.seed, OGASConfig(width=1024, updates=100), device)
+        elif self.breed:
+            self.controller = BreedController(u_init, self.seed, BreedConfig(sigma=0.1, exploration=0.3, warmup_cycles=3, capacity=6000))
+        elif self.hggs:
+            self.controller = MultigridGenetic(self.seed, HGGSConfig())
+        elif self.oed:
+            self.controller = BayesianOED(u_init, self.seed, self.oed_config)
+            self.controller.observe(u_init, temporal_informativeness(truth, channel_scale=self.channel_scale, config=self.oed_config))
+        elif name != 'random_generate':
+            raise ValueError(f'Unsupported continuous generation method: {name}')
+
+    def _per_sample_losses(self, inputs, truth, predictor):
+        signal = []
+        for start, prediction in predictor.batches(inputs):
+            y = predictor.normalization.targets(truth[start:start + len(prediction)])
+            value, _ = criterion_per_sample(predictor, prediction, y.to(prediction.device))
+            signal.extend(value.detach().cpu().tolist())
+        arr = np.asarray(signal, dtype=np.float64)
+        if not np.isfinite(arr).all():
+            raise FloatingPointError(f'Nonfinite training feedback loss for {self.name}')
+        return arr
+
+    def refresh(self, inputs, truth, predictor, target=None):
+        if self.prepared_target == target:
+            return
+        if self.oed:
+            if len(inputs.ids) > self.observed:
+                new_u = self.domain.encode(inputs.params[self.observed:], rng=self.rng)
+                new_y = truth[self.observed:]
+                self.controller.observe(
+                    new_u, temporal_informativeness(new_y, channel_scale=self.channel_scale, config=self.oed_config)
+                )
+        elif self.ogas:
+            signal = self._per_sample_losses(inputs, truth, predictor)
+            u_all = self.domain.encode(inputs.params, rng=self.rng)
+            order = self.rng.permutation(len(signal))
+            self.controller.observe(
+                u_all[order], signal[order],
+                is_reference=np.asarray(self.reference_flags, dtype=bool)[order],
+            )
+            ref_count = min(2048, max(512, len(inputs.ids)))
+            u_ref = self.domain.sample_prior_u(ref_count, rng=self.rng)
+            self.controller.train_cycle(u_ref)
+        elif self.breed:
+            signal = self._per_sample_losses(inputs, truth, predictor)
+            u_all = self.domain.encode(inputs.params, rng=self.rng)
+            order = self.rng.permutation(len(signal))
+            self.controller.observe(u_all[order], signal[order])
+        elif self.hggs:
+            residual = self._per_sample_losses(inputs, truth, predictor)
+            u_all = self.domain.encode(inputs.params, rng=self.rng)
+            self.controller.refresh(u_all, residual)
+        self.proposals_this_round = 0
+        self.prepared_target = target
+        self.observed = len(inputs.ids)
+
+    def _draw_continuous_candidates(self, count, sampler_fn, *, tag, extra_seen=()):
+        """Draw `count` unique, collision-free continuous candidates from `sampler_fn(n)`."""
+        collected_c, collected_s = [], []
+        local_seen = set(extra_seen)
+        attempts = 0
+        limit = max(64, int(count) * 20)
+        while len(collected_c) < count and attempts < limit:
+            need = max(count - len(collected_c), 8)
+            u_raw = sampler_fn(need)
+            cands, sigs, _ = self.domain.make_candidates(u_raw, tag=tag, extra_seen=local_seen)
+            for ci, si in zip(cands, sigs):
+                if len(collected_c) == count:
+                    break
+                collected_c.append(ci)
+                collected_s.append(si)
+                local_seen.add(si)
+            attempts += need
+        if len(collected_c) < count:
+            # Fallback to prior draws only if degenerate space cannot produce more unique points.
+            rem = count - len(collected_c)
+            pc, ps, _ = self.domain.sample_prior_candidates(rem, rng=self.rng, tag=f'{tag}_fallback')
+            collected_c.extend(pc)
+            collected_s.extend(ps)
+        return collected_c, collected_s
+
+    def propose_chunk(self, count):
+        """Directly synthesize `count` pool-free candidates (zero random-bank projection)."""
+        count = int(count)
+        if self.ogas:
+            fraction = min(3, self.controller.cycles - 1) / 3 * (1.0 - self.controller.config.exploration)
+            offset = self.proposals_this_round
+            self.proposals_this_round += count
+            guided = int(np.floor((offset + count) * fraction + 1e-10)) - int(np.floor(offset * fraction + 1e-10))
+            explore = count - guided
+            unit_box = np.vstack((np.zeros((1, self.domain.latent_dim)), np.ones((1, self.domain.latent_dim))))
+            g_c, g_s = ([], [])
+            if guided > 0:
+                g_c, g_s = self._draw_continuous_candidates(
+                    guided, lambda n: self.controller.sample_targets(n, unit_box, exploration=False)[0], tag='ogas'
+                )
+            e_c, e_s = ([], [])
+            if explore > 0:
+                e_c, e_s, _ = self.domain.sample_prior_candidates(explore, rng=self.rng, tag='ogas_prior')
+            cands = g_c + e_c
+            sigs = g_s + e_s
+            flags = [False] * len(g_c) + [True] * len(e_c)
+            order = self.rng.permutation(len(cands))
+            chosen = [
+                replace(cands[i], metadata=dict(cands[i].metadata, ogas_is_reference=bool(flags[i])))
+                for i in order
+            ]
+            chosen_sigs = [sigs[i] for i in order]
+            ordered_flags = [bool(flags[i]) for i in order]
+            return chosen, chosen_sigs, dict(
+                reference_flags=ordered_flags,
+                guided_queries=int(guided),
+                target_fraction=float(fraction),
+                continuous_pool_free=True,
+            )
+        if self.breed:
+            fraction = self.controller.guided_fraction()
+            offset = self.proposals_this_round
+            self.proposals_this_round += count
+            guided = int(np.floor((offset + count) * fraction + 1e-10)) - int(np.floor(offset * fraction + 1e-10))
+            explore = count - guided
+            g_c, g_s = ([], [])
+            if guided > 0:
+                g_c, g_s = self._draw_continuous_candidates(
+                    guided, lambda n: self.controller.sample_targets(n)[0], tag='breed'
+                )
+            e_c, e_s = ([], [])
+            if explore > 0:
+                e_c, e_s, _ = self.domain.sample_prior_candidates(explore, rng=self.rng, tag='breed_prior')
+            cands = g_c + e_c
+            sigs = g_s + e_s
+            flags = [False] * len(g_c) + [True] * len(e_c)
+            order = self.rng.permutation(len(cands))
+            chosen = [
+                replace(cands[i], metadata=dict(cands[i].metadata, breed_is_reference=bool(flags[i])))
+                for i in order
+            ]
+            chosen_sigs = [sigs[i] for i in order]
+            ordered_flags = [bool(flags[i]) for i in order]
+            return chosen, chosen_sigs, dict(
+                reference_flags=ordered_flags,
+                guided_queries=int(guided),
+                target_fraction=float(fraction),
+                sigma=float(self.controller.config.sigma),
+                continuous_pool_free=True,
+            )
+        if self.hggs:
+            diag_box = {}
+            def _hggs_draw(n):
+                targets, d = self.controller.propose(n)
+                diag_box['last'] = d
+                return targets
+            chosen, chosen_sigs = self._draw_continuous_candidates(count, _hggs_draw, tag='hggs_mgs')
+            last = diag_box.get('last', {})
+            return chosen, chosen_sigs, dict(
+                cycle=last.get('cycle'),
+                crossover_count=last.get('crossover_count'),
+                mutation_count=last.get('mutation_count'),
+                strata_fallback=last.get('strata_fallback'),
+                rule='HGGS MGS Eq5 pool-free continuous synthesis',
+                continuous_pool_free=True,
+            )
+        if self.name == 'random_generate':
+            chosen, chosen_sigs, _ = self.domain.sample_prior_candidates(count, rng=self.rng, tag='random')
+            return chosen, chosen_sigs, dict(rule='pool-free prior random reference', continuous_pool_free=True)
+        raise ValueError(f'propose_chunk not applicable to {self.name}')
+
+    def rank_oed_search(self, search_size, max_keep):
+        """Evaluate BayesianOED UCB on `search_size` zero-cost prior parameters and return top `max_keep`."""
+        search_size = int(search_size)
+        if self.domain.kind == 'lhs':
+            # Score pure latent vectors first; decode only top-ranked UCB points into Candidates.
+            u_search = self.domain.sample_prior_u(search_size, rng=self.rng)
+            scores = self.controller.scores(u_search)
+            order = np.argsort(-scores, kind='stable')
+            ranked = []
+            local_seen = set()
+            cursor = 0
+            while len(ranked) < max_keep and cursor < len(order):
+                step = max(max_keep - len(ranked), 64)
+                idx_chunk = order[cursor:cursor + step]
+                cursor += len(idx_chunk)
+                cands, sigs, u_acc = self.domain.make_candidates(u_search[idx_chunk], tag='oed', extra_seen=local_seen)
+                for si in sigs:
+                    local_seen.add(si)
+                sc_acc = self.controller.scores(u_acc) if len(u_acc) else np.empty(0)
+                for ci, si, sc in zip(cands, sigs, sc_acc):
+                    if len(ranked) == max_keep:
+                        break
+                    ranked.append((ci, si, float(sc)))
+            ranked.sort(key=lambda item: -item[2])
+            return ranked, dict(
+                rule='Xu2026 Eq5/8 posterior UCB (pool-free search)',
+                observations=int(self.controller.observations),
+                available_candidates=search_size,
+                continuous_pool_free=True,
+            )
+        cands, sigs, u_search = self.domain.sample_prior_candidates(search_size, rng=self.rng, tag='oed')
+        scores = self.controller.scores(u_search)
+        order = np.argsort(-scores, kind='stable')[:max_keep]
+        ranked = [(cands[i], sigs[i], float(scores[i])) for i in order]
+        return ranked, dict(
+            rule='Xu2026 Eq5/8 posterior UCB (pool-free search)',
+            observations=int(self.controller.observations),
+            available_candidates=int(len(cands)),
+            continuous_pool_free=True,
+        )
+
+    def state_dict(self):
+        return dict(
+            mode='continuous',
+            name=self.name,
+            rng=self.rng.bit_generator.state,
+            channel_scale=self.channel_scale,
+            observed=self.observed,
+            prepared_target=self.prepared_target,
+            reference_flags=self.reference_flags,
+            proposals_this_round=self.proposals_this_round,
+            controller=None if self.controller is None else self.controller.state_dict(),
+        )
+
+    def load_state_dict(self, state):
+        if state.get('name') != self.name:
+            raise ValueError('Continuous generation method changed')
+        self.rng.bit_generator.state = state['rng']
+        self.channel_scale = np.asarray(state['channel_scale'])
+        self.observed = int(state['observed'])
+        self.prepared_target = state['prepared_target']
+        self.reference_flags = list(state['reference_flags'])
+        self.proposals_this_round = int(state['proposals_this_round'])
+        if self.controller is not None:
+            self.controller.load_state_dict(state['controller'])
+
+
+def _acquire_continuous(target, domain, store, policy, executor, directory, *,
+                        sim_chunk_size=SIM_CHUNK_SIZE, oed_search_size=8500, max_attempts_mult=30):
+    """Pool-free continuous synthesis + chunked parallel ODE execution with crash-resume."""
+    attempts = 0
+    needed = target - store.count
+    state_dir = directory / '_state'
+    oed_plan_path = state_dir / 'oed_ranked.pkl'
+    oed_ranked = None
+    oed_meta = None
+    if policy.oed:
+        if oed_plan_path.exists():
+            with oed_plan_path.open('rb') as fh:
+                saved = pickle.load(fh)
+            if saved.get('target') == target:
+                oed_ranked = [(c, s, sc) for c, s, sc in saved['ranked'] if s not in domain.seen]
+                oed_meta = saved['meta']
+        if oed_ranked is None:
+            with resource_slot('scoring', 'pool-free OED UCB search'):
+                search_n = max(int(oed_search_size), needed)
+                oed_ranked, oed_meta = policy.rank_oed_search(search_n, max_keep=min(search_n, needed * 4))
+            tmp = oed_plan_path.with_suffix('.tmp')
+            with tmp.open('wb') as fh:
+                pickle.dump(dict(target=target, ranked=oed_ranked, meta=oed_meta), fh, protocol=pickle.HIGHEST_PROTOCOL)
+            os.replace(tmp, oed_plan_path)
+            _commit(directory, domain, store, policy)
+
+    while store.count < target:
+        if attempts >= needed * max_attempts_mult:
+            raise RuntimeError('Continuous generation query cap reached; no partial completion')
+        batch_need = min(int(sim_chunk_size), target - store.count, needed * max_attempts_mult - attempts)
+        if policy.oed:
+            if len(oed_ranked) < batch_need:
+                with resource_slot('scoring', 'pool-free OED refill search'):
+                    refill_n = max(int(oed_search_size), batch_need * 4)
+                    extra, oed_meta = policy.rank_oed_search(refill_n, max_keep=min(refill_n, batch_need * 4))
+                    oed_ranked.extend(extra)
+            slice_items = oed_ranked[:batch_need]
+            oed_ranked = oed_ranked[batch_need:]
+            chosen = [c for c, _, _ in slice_items]
+            sigs = [s for _, s, _ in slice_items]
+            diagnostics = dict(oed_meta, selected_scores=[sc for _, _, sc in slice_items])
+        else:
+            with resource_slot('scoring', f'pool-free continuous proposal ({policy.name})'):
+                chosen, sigs, diagnostics = policy.propose_chunk(batch_need)
+
+        for sig in sigs:
+            domain.consume(sig)
+        with (state_dir / 'ode_attempts.jsonl').open('a') as log:
+            for candidate in chosen:
+                log.write(json.dumps(_json_safe(dict(
+                    event='start',
+                    proposal_id=candidate.metadata['generation_proposal_index'],
+                    overrides=candidate.overrides,
+                ))) + '\n')
+            log.flush()
+            os.fsync(log.fileno())
+        with log_stage('new canonical ODE queries', queries=len(chosen), target=target):
+            results = list(bounded_ordered_map(executor, simulate, chosen, stall_timeout=35.))
+        successful = []
+        with (state_dir / 'ode_attempts.jsonl').open('a') as log:
+            for result in results:
+                attempts += 1
+                record = dict(
+                    event='finish',
+                    proposal_id=result.candidate.metadata['generation_proposal_index'],
+                    status=result.status,
+                    overrides=result.candidate.overrides,
+                    diagnostics=result.diagnostics,
+                )
+                log.write(json.dumps(_json_safe(record), allow_nan=False) + '\n')
+                if result.status == 'success':
+                    successful.append(result)
+            log.flush()
+            os.fsync(log.fileno())
+        if successful:
+            if policy.ogas:
+                policy.reference_flags.extend(r.candidate.metadata['ogas_is_reference'] for r in successful)
+            elif policy.breed:
+                policy.reference_flags.extend(r.candidate.metadata['breed_is_reference'] for r in successful)
+            store.append(successful)
+        if policy.oed:
+            tmp = oed_plan_path.with_suffix('.tmp')
+            with tmp.open('wb') as fh:
+                pickle.dump(dict(target=target, ranked=oed_ranked, meta=oed_meta), fh, protocol=pickle.HIGHEST_PROTOCOL)
+            os.replace(tmp, oed_plan_path)
+        _commit(directory, domain, store, policy)
+        diagnostics.update(valid=len(successful), attempts=len(results), accepted_total=store.count)
+        with (state_dir / 'acquisition.jsonl').open('a') as log:
+            log.write(json.dumps(_json_safe(diagnostics), allow_nan=False) + '\n')
+        log_event('PROGRESS', 'generated training data', accepted=store.count, target=target,
+                  successful=len(successful), failed=len(results) - len(successful))
+
+    if policy.oed:
+        oed_plan_path.unlink(missing_ok=True)
+    return dict(oed_search_size=int(oed_meta['available_candidates'])) if (policy.oed and oed_meta) else {}
+
+
 class GeneratedRounds:
-    def __init__(self, directory, cfg, method, cohorts, pool, lhs_config, device, workers, gf=None):
+    def __init__(self, directory, cfg, method, cohorts, pool, lhs_config, device, workers, gf=None, *,
+                 generation_mode='projected', oed_search_size=8500):
         self.directory = directory
         self.workers = workers
+        self.generation_mode = generation_mode
+        self.oed_search_size = int(oed_search_size)
         self.bank_size = 512
+        self.sim_chunk_size = SIM_CHUNK_SIZE
+        if method == 'breed' and generation_mode != 'continuous':
+            raise ValueError('breed requires generation_mode="continuous"')
         path = directory / '_state/generation.json'
         state = json.loads(path.read_text()) if path.exists() else {}
         self.gf = gf
-        self.store = GeneratedTrainingStore(cohorts.source.path, gf.rows if gf else cohorts.initial_rows,
-            directory/'data', pool, cfg.seed, chunks=state.get('chunks', ()),
-            generation_metadata=dict(method=method, schedule='continual_rounds'))
+        self.store = GeneratedTrainingStore(
+            cohorts.source.path, gf.rows if gf else cohorts.initial_rows,
+            directory / 'data', pool, cfg.seed, chunks=state.get('chunks', ()),
+            generation_metadata=dict(method=method, schedule='continual_rounds', generation_mode=generation_mode),
+        )
         initial = cohorts.initial_inputs
         previous = state.get('domain', {})
-        self.domain = FrozenBuddingDomain(pool, child_seed(cfg.seed, 'generated_proposals'),
-            directory/'_state/proposals', lhs_config=lhs_config, forbidden=cohorts.forbidden,
-            seen=previous.get('seen', effective_signatures(initial.params, initial.initial)),
-            next_index=previous.get('next_index', 0))
-        self.policy = FrozenPolicy(method, initial, self.store.initial['data'][:len(initial.ids)],
-            child_seed(cfg.seed, 'generation_policy'), device, self.domain, self.bank_size)
+        if generation_mode == 'continuous':
+            self.domain = ContinuousBuddingDomain(
+                pool, child_seed(cfg.seed, 'generated_proposals'),
+                directory / '_state/proposals',
+                initial_params=initial.params,
+                lhs_config=lhs_config,
+                forbidden=cohorts.forbidden,
+                seen=previous.get('seen', effective_signatures(initial.params, initial.initial)),
+                next_index=previous.get('next_index', 0),
+            )
+            self.policy = ContinuousPolicy(
+                method, initial, self.store.initial['data'][:len(initial.ids)],
+                child_seed(cfg.seed, 'generation_policy'), device, self.domain,
+            )
+        else:
+            self.domain = FrozenBuddingDomain(
+                pool, child_seed(cfg.seed, 'generated_proposals'),
+                directory / '_state/proposals', lhs_config=lhs_config, forbidden=cohorts.forbidden,
+                seen=previous.get('seen', effective_signatures(initial.params, initial.initial)),
+                next_index=previous.get('next_index', 0),
+            )
+            self.policy = FrozenPolicy(
+                method, initial, self.store.initial['data'][:len(initial.ids)],
+                child_seed(cfg.seed, 'generation_policy'), device, self.domain, self.bank_size,
+            )
         if gf:
             self.domain.seen.update(effective_signatures(self.store.initial['params'], self.store.initial['y_init']))
+            if hasattr(self.domain, 'prior_domain'):
+                self.domain.prior_domain.seen.update(self.domain.seen)
         if state:
             if self.domain.sources != previous['sources'] or file_sha256(state['policy_path']) != state['policy_sha256']:
                 raise ValueError('Generated round recovery identity changed')
-            self.domain.counts.update(previous['counts'])
+            if generation_mode == 'continuous':
+                self.domain.load_state(previous)
+            else:
+                self.domain.counts.update(previous['counts'])
             self.policy.load_state_dict(torch.load(state['policy_path'], map_location=device, weights_only=False))
 
     def costs(self):
         costs = query_costs(self.directory / '_state/ode_attempts.jsonl')
         costs['proposal_counts'] = dict(self.domain.counts)
+        costs['generation_mode'] = self.generation_mode
         if self.policy.ogas:
             controller = self.policy.controller
-            costs.update(ddpm_updates=controller.cycles*controller.config.updates,
-                         discriminator_updates=controller.cycles*controller.config.updates,
-                         guided_successes=self.policy.reference_flags.count(False))
+            costs.update(
+                ddpm_updates=controller.cycles * controller.config.updates,
+                discriminator_updates=controller.cycles * controller.config.updates,
+                guided_successes=self.policy.reference_flags.count(False),
+            )
+        elif getattr(self.policy, 'breed', False):
+            costs.update(
+                breed_cycles=self.policy.controller.cycles,
+                guided_successes=self.policy.reference_flags.count(False),
+            )
         return costs
 
     def training(self, count):
@@ -138,15 +554,20 @@ class GeneratedRounds:
         return QueriedTraining(_view(self.store, count=count), self.store.array('data')[:count])
 
     def acquire(self, previous, target, predictor):
-        if self.gf and target <= self.gf.budgets[5]:
+        if self.gf and target <= self.gf.gf_end_budget:
             with resource_slot('scoring', 'HGGS GF pool selection'):
                 details = self.gf.choose(previous, target, predictor)
-            self.store = GeneratedTrainingStore(self.store.source.path, self.gf.rows, self.store.directory,
-                self.store.kind, self.store.seed, generation_metadata=self.store.generation_metadata)
+            self.store = GeneratedTrainingStore(
+                self.store.source.path, self.gf.rows, self.store.directory,
+                self.store.kind, self.store.seed, generation_metadata=self.store.generation_metadata,
+            )
             self.domain.seen.update(effective_signatures(self.store.initial['params'], self.store.initial['y_init']))
-            return np.arange(previous, target), np.ones(target-previous), details
+            if hasattr(self.domain, 'prior_domain'):
+                self.domain.prior_domain.seen.update(self.domain.seen)
+            return np.arange(previous, target), np.ones(target - previous), details
         if not previous <= self.store.count <= target:
             raise ValueError('Generated round progress disagrees with stage boundary')
+        extra_meta = {}
         if self.store.count < target:
             # Any partial-round resume must reuse the previously frozen policy.
             if self.store.count > previous and self.policy.prepared_target != target:
@@ -155,17 +576,42 @@ class GeneratedRounds:
                 previous_training = self.training(previous)
                 with resource_slot('scoring', 'prepare frozen round proposals'):
                     self.policy.refresh(previous_training.inputs, previous_training.trajectories, predictor, target)
-            with ProcessPoolExecutor(max_workers=self.workers, mp_context=mp.get_context('spawn'),
-                    initializer=worker_lifecycle, initargs=(os.getpid(),)) as executor:
-                _acquire(target, self.domain, self.store, self.policy, predictor, executor, self.directory,
-                         bank_size=self.bank_size, query_batch_size=32, max_attempts_mult=30,
-                         frozen_feedback=True)
-        details = dict(feedback_rows=previous)
+                if self.generation_mode == 'continuous':
+                    _commit(self.directory, self.domain, self.store, self.policy)
+            with ProcessPoolExecutor(
+                max_workers=self.workers, mp_context=mp.get_context('spawn'),
+                initializer=worker_lifecycle, initargs=(os.getpid(),),
+            ) as executor:
+                if self.generation_mode == 'continuous':
+                    extra_meta = _acquire_continuous(
+                        target, self.domain, self.store, self.policy, executor, self.directory,
+                        sim_chunk_size=self.sim_chunk_size, oed_search_size=self.oed_search_size,
+                        max_attempts_mult=30,
+                    )
+                else:
+                    _acquire(
+                        target, self.domain, self.store, self.policy, predictor, executor, self.directory,
+                        bank_size=self.bank_size, query_batch_size=32, max_attempts_mult=30,
+                        frozen_feedback=True,
+                    )
+        details = dict(feedback_rows=previous, generation_mode=self.generation_mode)
+        if 'oed_search_size' in extra_meta:
+            details['available_candidates'] = extra_meta['oed_search_size']
         if self.gf:
             details['phase'] = 'mgs'
         if self.policy.ogas:
             guided = np.count_nonzero(~np.asarray(self.policy.reference_flags[previous:target], dtype=bool))
-            details.update(guided_successes=int(guided), guided_fraction=guided/(target-previous),
-                           ddpm_updates=self.policy.controller.config.updates,
-                           discriminator_updates=self.policy.controller.config.updates)
-        return np.arange(previous, target), np.ones(target-previous), details
+            details.update(
+                guided_successes=int(guided),
+                guided_fraction=guided / (target - previous),
+                ddpm_updates=self.policy.controller.config.updates,
+                discriminator_updates=self.policy.controller.config.updates,
+            )
+        elif getattr(self.policy, 'breed', False):
+            guided = np.count_nonzero(~np.asarray(self.policy.reference_flags[previous:target], dtype=bool))
+            details.update(
+                guided_successes=int(guided),
+                guided_fraction=guided / (target - previous),
+                sigma=float(self.policy.controller.config.sigma),
+            )
+        return np.arange(previous, target), np.ones(target - previous), details

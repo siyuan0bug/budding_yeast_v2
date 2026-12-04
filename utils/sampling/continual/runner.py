@@ -66,6 +66,8 @@ class ContinualConfig:
     ensemble_members: int | None = None  # Default None -> cfg.ensemble_members (= 2) for ensemble methods, else 1.
     workers: int = 2
     retrain_final: bool = False  # Optional cold-start 200-epoch retrain on final 10k cohort.
+    candidate_window: str = 'persistent'  # 'persistent' (full 85k) or 'disjoint_shard' (10 x 8.5k per seed random_order).
+    generation_mode: str = 'projected'  # 'projected' (legacy legal bank) or 'continuous' (pool-free Track 2 synthesis).
 
     def validate(self):
         if self.workers < 1:
@@ -88,6 +90,10 @@ class ContinualConfig:
             raise ValueError('Continual lr_schedule must be wsd or cosine')
         if self.ensemble_members is not None and self.ensemble_members < 1:
             raise ValueError('Continual ensemble_members must be >= 1')
+        if self.candidate_window not in ('persistent', 'disjoint_shard'):
+            raise ValueError('Continual candidate_window must be persistent or disjoint_shard')
+        if self.generation_mode not in ('projected', 'continuous'):
+            raise ValueError('Continual generation_mode must be projected or continuous')
         return self
 
 
@@ -329,11 +335,13 @@ def run_continual(
     if method not in CONTINUAL_METHODS:
         raise ValueError(f'Unsupported continual method {method!r}; choose from {CONTINUAL_METHODS}')
     generating = method in GENERATORS
-    spec = Method(method, track='B' if method == 'hggs_gf_mgs' else 'C') if generating else method_spec(method)
+    spec = Method(method, track='B' if (method == 'hggs_gf_mgs' and continual_config and continual_config.get('generation_mode', 'projected') != 'continuous') else ('B' if (method == 'hggs_gf_mgs' and not continual_config) else 'C')) if generating else method_spec(method)
     if spec.mutation_only and pool != 'mutation':
         raise ValueError(f'{method} requires mutation pool metadata; not supported on {pool}')
     continual = ContinualConfig(**(continual_config or {})).validate()
-    if method in FIXED_UNIVERSE and continual.candidate_pool_size is not None:
+    if generating and method == 'hggs_gf_mgs':
+        spec = Method(method, track='C' if continual.generation_mode == 'continuous' else 'B')
+    if method in FIXED_UNIVERSE and continual.candidate_window == 'persistent' and continual.candidate_pool_size is not None:
         raise ValueError('This selector requires its fixed training-side universe')
     root = Path(protocol).resolve()
     root = root if root.is_dir() else root.parent
@@ -404,6 +412,8 @@ def run_continual(
             lr_schedule=continual.lr_schedule,
             ensemble_members=n_members,
             candidate_pool_size=continual.candidate_pool_size,
+            candidate_window=continual.candidate_window,
+            generation_mode=continual.generation_mode if generating else None,
         ),
         normalization='initial_train_frozen',
         training_exposure='continual_fixed_steps',
@@ -453,10 +463,18 @@ def run_continual(
                 inputs = {k: z[k] for k in z.files}
             with np.load(root / f'{pool}_split.npz') as z:
                 allowed = z['candidates']
+                random_order = z['random_order'] if 'random_order' in z.files else allowed
             if not generating and method not in {'low_rank', 'clustering_sensitivity'} and final_budget > len(allowed):
                 raise ValueError('Continual final budget exceeds candidate pool size')
             oracle = LabelOracle(cohorts.source, allowed, data_dir / 'label_access.json', track=spec.track)
             reference_ids = cohorts.initial_rows.copy()
+            ref_set = set(map(int, reference_ids))
+            ordered_pool = np.asarray([int(r) for r in random_order if int(r) not in ref_set], dtype=int)
+            shards = [np.asarray(s, dtype=int) for s in np.array_split(ordered_pool, acq_rounds)]
+            if not generating and continual.candidate_window == 'disjoint_shard':
+                for r_idx, (shard, add_n) in enumerate(zip(shards, np.diff(stage_budgets))):
+                    if len(shard) < int(add_n):
+                        raise ValueError(f'Disjoint shard {r_idx} size {len(shard)} < round budget {int(add_n)}')
             metadata = None
             if spec.family == 'ours':
                 keys = ('candidate_metadata_json', 'overrides_json') if 'overrides_json' in cohorts.source.fields else ('candidate_metadata_json',)
@@ -479,12 +497,16 @@ def run_continual(
                 provenance=dict(role='continual_initial_normalization_fit', source_trajectories_copied=False),
             )
 
-        gf = (RoundGF(directory, cfg, cohorts, inputs, oracle, stage_budgets)
+        surrogate_gf = (method == 'hggs_gf_mgs' and continual.generation_mode == 'continuous')
+        gf = (RoundGF(directory, cfg, cohorts, inputs, oracle, stage_budgets,
+                      surrogate_gf=surrogate_gf, shards=shards if surrogate_gf else None)
               if method == 'hggs_gf_mgs' else None)
-        generator = (GeneratedRounds(directory, cfg, method, cohorts, pool, lhs_config, device, continual.workers, gf)
+        oed_search_size = len(shards[0]) if shards else max(1, len(ordered_pool) // acq_rounds)
+        generator = (GeneratedRounds(directory, cfg, method, cohorts, pool, lhs_config, device, continual.workers, gf,
+                                     generation_mode=continual.generation_mode, oed_search_size=oed_search_size)
                      if generating else None)
         selector = RoundSelector(method, final_budget-initial_budget, child_seed(cfg.seed, 'selection', 0), state_dir,
-                                 initial_budget=initial_budget)
+                                 initial_budget=initial_budget, candidate_window=continual.candidate_window)
         state_file = state_dir / 'continual_state.json'
         if state_file.exists():
             saved_state = json.loads(state_file.read_text())
@@ -595,10 +617,13 @@ def run_continual(
                     sel_started = time.monotonic()
                     if generating:
                         chosen, new_factors, details = generator.acquire(budget, next_budget, predictor)
-                        candidate_count = None
+                        candidate_count = details.get('available_candidates')
                     else:
-                        excluded = set(reference_ids) if method in FIXED_UNIVERSE else selected_set
-                        remaining = np.asarray([int(r) for r in allowed if int(r) not in excluded], dtype=int)
+                        if continual.candidate_window == 'disjoint_shard':
+                            remaining = shards[stage_idx]
+                        else:
+                            excluded = set(reference_ids) if method in FIXED_UNIVERSE else selected_set
+                            remaining = np.asarray([int(r) for r in allowed if int(r) not in excluded], dtype=int)
                         if continual.candidate_pool_size is not None and len(remaining) > continual.candidate_pool_size:
                             cand_rng = np.random.default_rng(child_seed(cfg.seed, 'continual_candidate_subsample', stage_idx))
                             remaining = np.sort(cand_rng.choice(remaining, continual.candidate_pool_size, replace=False))
@@ -817,6 +842,17 @@ def run_continual(
                 retrain_metrics=retrain_metrics,
                 normalization='initial_train_frozen',
                 training_exposure='continual_fixed_steps',
+                candidate_window=continual.candidate_window,
+                generation_mode=continual.generation_mode if generating else None,
+                unique_unlabeled_candidates_seen=(
+                    sum(int(r['selection']['candidate_pool_evaluated']) for r in stage_records
+                        if r.get('selection') and r['selection'].get('candidate_pool_evaluated') is not None)
+                    if (continual.candidate_window == 'disjoint_shard' or generating)
+                    else len(ordered_pool)
+                ),
+                total_selection_seconds=float(sum(
+                    r['selection']['seconds'] for r in stage_records if r.get('selection')
+                )),
                 seconds=time.monotonic() - started,
                 sources_unchanged=True,
                 source_trajectories_copied=False,

@@ -47,3 +47,16 @@ def test_missing_single_real_plot_fails_completed_run(tmp_path, monkeypatch, com
         batch.verify_result(run, 'random')
     (images/'125.png').write_bytes(b'fixture')
     batch.verify_result(run, 'random')
+    if compact:
+        (run/'config.json').write_text(json.dumps(dict(
+            pool='mutation', method='random', seed=42, protocol='test',
+            continual=dict(candidate_window='disjoint_shard', generation_mode='continuous'),
+        )))
+        bad_report = json.loads((run/'completion.json').read_text())
+        bad_report['unique_labels_accessed'] = 30001
+        (run/'completion.json').write_text(json.dumps(bad_report))
+        with pytest.raises(ValueError, match='30k ODE/label budget'):
+            batch.verify_result(run, 'random')
+        bad_report['unique_labels_accessed'] = 30000
+        (run/'completion.json').write_text(json.dumps(bad_report))
+        batch.verify_result(run, 'random')

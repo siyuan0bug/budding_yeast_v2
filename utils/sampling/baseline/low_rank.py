@@ -80,13 +80,16 @@ def _rbf_krr_scores(embedding, centers, losses, scale, ridge, device):
     return scores
 
 
-def sensitivity_scores(embedding, *, context):
+def sensitivity_scores(embedding, *, context, landmark_count=None):
     # Estimate row leverage in the leading feature subspace.
     rank = min(32, *embedding.shape)
     left, singular, _ = randomized_svd(embedding, n_components=rank, random_state=context.seed)
     active = singular > singular[0] * np.finfo(singular.dtype).eps * max(embedding.shape)
     leverage = np.square(left[:, active].astype(np.float64)).sum(axis=1)
-    count = max(1, round(.2 * len(embedding)))
+    if landmark_count is None:
+        count = max(1, round(.2 * len(embedding)))
+    else:
+        count = min(len(embedding), max(1, int(landmark_count)))
     rng = np.random.default_rng(np.random.SeedSequence(context.seed).spawn(1)[0])
     positive = np.flatnonzero(leverage > 0)
     take = min(count, len(positive))
@@ -105,9 +108,9 @@ def sensitivity_scores(embedding, *, context):
         raise FloatingPointError('Nonfinite RBF landmark loss estimate')
     return np.maximum(scores, 0), dict(
         source='Cohen-Addad2026 section 4.2', representation='projected FNO last hidden layer',
-        landmark_ids=context.pool.ids[landmarks].tolist(), landmark_loss=metric,
-        leverage_rank=rank, ridge=ridge, rbf_scale=float(scale), gamma=0., lambda_=0.,
-        basis_queries_to_ode=0)
+        landmark_ids=context.pool.ids[landmarks].tolist(), landmark_positions=landmarks.tolist(),
+        landmark_loss=metric, leverage_rank=rank, ridge=ridge, rbf_scale=float(scale),
+        gamma=0., lambda_=0., basis_queries_to_ode=0)
 
 
 def select(context,budget,name='low_rank'):

@@ -3,11 +3,15 @@
 统一轮式协议的 WSD 预热共 10 个 epoch，第 1 个使用 5e-5，第 10 个达到 5e-4。旧 Power 运行使用从零开始的预热，复用结果时需标明版本。
 
 
-## 30k 三种子主表
+## 30k 三种子主表（严格 30k-ODE 零未选真值双轨协议）
 
-从项目目录用 neuralop 环境运行 `scripts/launch/run_common_rounds_gpu03.py`。参数 `--prepare` 生成和核对三个冻结协议、时程及 108 项任务清单，`--dry-run` 打印命令，`--run` 启动正式训练，`--verify` 验收全批结果。GPU 0、3 各至多两个任务，1、2 各一个，加载槽一个，评分槽两个。同时至多两个 ODE 任务，每任务两个 ODE worker。
+从项目目录用 neuralop 环境运行 `scripts/launch/run_common_rounds_gpu03.py`。参数 `--prepare` 生成和核对三个冻结协议、时程及 96 项任务清单（16 方法 × 2 域 × 3 seeds），`--dry-run` 打印命令，`--run` 启动正式训练，`--verify` 验收全批结果。GPU 0、3 各至多两个任务，1、2 各一个，加载槽一个，评分槽两个。同时至多两个 ODE 任务，每任务两个 ODE worker。
 
-mutation、lhs 分别使用 seed 42、123、1024 的同一来源划分。每个 seed 和池取训练侧随机排列前 5,000 个 ID 供所有方法共用；第 10 至 100 个 epoch 每十个 epoch 交付 2,500 个名额，共十轮。归一化在初始 5k 冻结，继承主模型和 AdamW。每 epoch 235 步，满额前后各 23,500 步。主成绩用第 101–200 个 epoch 中合成验证损失最优的单模型。轮式聚类敏感度沿用最终预算的 20% 作代表，每轮 600 个代表和 1,900 个有放回名额。
+mutation、lhs 分别使用 seed 42、123、1024 的同一来源划分。每个 seed 和池取训练侧 `random_order` 前 5,000 个 ID 供所有方法共用；第 10 至 100 个 epoch 每十个 epoch 交付 2,500 个名额，共十轮，累计真值/ODE 访问严格 `<= 30,000`（选样阶段严禁读取任何未入选样本真轨迹）。归一化在初始 5k 冻结，继承主模型和 AdamW。每 epoch 235 步，满额前后各 23,500 步（总计 47,000 步）。主成绩用第 101–200 个 epoch 中合成验证损失最优的单模型。
+
+- **Track 1（12 个池选 AL，零新增轨迹磁盘）**：`random`、`power`、`topk`、`lcmd_ll`、`max_dist_pred`、`coreset_ll`、`vessal_penultimate`、`physics_pre_power`、`bait_ll`、`lev_input`、`clustering_sensitivity`、`low_rank`。按各 seed 冻结的 `random_order[5000:]` 切为 10 份互不相交的 8,500 分片（`candidate_window='disjoint_shard'`，遵循 OGAS NeurIPS 2026 §5.2 在线批采范式；`candidate_window='persistent'` 保留作 85k 持久池消融开关）。`clustering_sensitivity` 与 `low_rank` 每轮取 500 个代表/地标（占当轮 2,500 名额的 20%）直接编入当轮训练集并从余下 8,000 抽剩余 2,000 名额，零浪费 ODE。
+- **Track 2（4 个无池连续生成 AL，现场按需解 ODE）**：`ogas_round`、`hggs_gf_mgs`（严格遵循原论文 50/50 划分：前 5 轮每轮随最新 FNO 预测轨迹重算无真值代理边界梯度 GF + 后 5 轮无池连续 MGS）、`oed_temporal`（每轮 8,500 零成本 UCB 搜索后仅对 Top-2,500 解 ODE）、`breed`（Dymchenko 2024 / OGAS App. B.5 高误差高斯混合变异）。`generation_mode='continuous'` 在 `lhs` 上使用潜空间 `[0,1]^141`（保留 2 对耦合坐标）经 `mixture_ppf` 精确解码，在 `mutation` 上使用由共享初始 5k 确定的 51 维活跃参数盒并由 `prepare_initial_conditions` 推导一致初值，全程零随机库投影。
+- **离线监督数据选择对照（已移出主表队列，代码保留）**：`peaks_regression`、`eracs_regression`（强依赖读取未选候选真轨迹，保留在代码库中供附录对照）。
 
 队列及预检放在 `batches/common_rounds_5k_30k_100plus100/`。正式结果根是 `protocol_5k_30k_100plus100/fno/<pool>/<method>_continual_rounds/<profile>/seed_<seed>/`，以上均相对于 experiments/budding_sampling。新运行在 seed 目录保存 train.log、loss.png、history.csv、performance.csv 和 completion.json。eval/ 直接保存逐样本 CSV、分域指标及 126 张 real 预测图。model/ 保存末段验证最优与末次主模型，集成方法另存各辅助成员正式模型及 eval_ensemble/。data/ 保存初始和最终快照、标签访问与方法诊断，生成轨迹按块仅写一次。_state/ 用于恢复，正式产物写入并登记哈希后清理。旧运行沿用原目录。
 

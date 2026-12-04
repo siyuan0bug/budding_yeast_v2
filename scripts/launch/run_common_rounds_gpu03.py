@@ -32,13 +32,15 @@ MIN_FREE_GPU_MIB = 12000
 
 POOLS = ('mutation', 'lhs')
 
-# Ordered fastest/core first, slowest (peaks_regression) last per (pool, seed).
+# Strict 30k-ODE zero-unseen-label benchmark:
+# Track 1 (12 pool-based methods on seed-ordered 10 x 8,500 disjoint cached shards, 0 GB extra disk)
+# Track 2 (4 pool-free continuous query-synthesis methods with live on-demand ODEs)
 METHODS = tuple(('continual', method) for method in (
     'random', 'power', 'topk', 'lcmd_ll', 'max_dist_pred', 'coreset_ll',
-    'vessal_penultimate', 'physics_pre_power', 'bait_ll', 'lev_input', 'low_rank',
-    'clustering_sensitivity', 'eracs_regression', 'hggs_gf_mgs', 'ogas_round',
-    'oed_temporal', 'random_generate', 'peaks_regression'))
-ODE_METHODS = {'hggs_gf_mgs', 'ogas_round', 'oed_temporal', 'random_generate'}
+    'vessal_penultimate', 'physics_pre_power', 'bait_ll', 'lev_input',
+    'clustering_sensitivity', 'low_rank',
+    'hggs_gf_mgs', 'ogas_round', 'oed_temporal', 'breed'))
+ODE_METHODS = {'hggs_gf_mgs', 'ogas_round', 'oed_temporal', 'breed'}
 
 
 def now_iso():

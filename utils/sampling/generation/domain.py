@@ -29,8 +29,16 @@ class FrozenBuddingDomain:
             spec=json.loads(Path(lhs_config).read_text());spec_hash=file_sha256(lhs_config)
             from budding_yeast_v2.data.systems.budding.distributions.ranges import RANGE_FINGERPRINT
             inventory=Path(lhs_config).parent/'inventory.json'
+            run_config=Path(lhs_config).parent/'run_config.json'
             if tuple(spec['positive_window_approved'])!=(.5,1.5):raise ValueError('LHS background window changed')
-            if not inventory.exists() or json.loads(inventory.read_text())['range_fingerprint']!=RANGE_FINGERPRINT:
+            if inventory.exists():
+                valid_range=json.loads(inventory.read_text()).get('range_fingerprint')==RANGE_FINGERPRINT
+            elif run_config.exists():
+                rc=json.loads(run_config.read_text())
+                valid_range=(rc.get('range_fingerprint')==RANGE_FINGERPRINT and rc.get('lhs_spec_sha256')==spec_hash)
+            else:
+                valid_range=False
+            if not valid_range:
                 raise ValueError('LHS configuration does not match frozen mutation ranges')
         self.proposals=Proposals(kind,int(seed),100000,self.directory,spec)
         self.proposals.config_sha=spec_hash
@@ -73,15 +81,28 @@ class FrozenBuddingDomain:
 def project_legal_targets(targets,legal,mean,scale):
     """Unique nearest legal candidates, bounded memory; no biological mutation."""
     targets=np.asarray(targets,dtype=np.float64);legal=np.asarray(legal,dtype=np.float64)
+    mean=np.asarray(mean,dtype=np.float64);scale=np.asarray(scale,dtype=np.float64)
     if targets.ndim!=2 or legal.ndim!=2 or targets.shape[1]!=legal.shape[1] or len(targets)>len(legal):
         raise ValueError('Invalid legal projection shapes')
-    if not all(np.isfinite(x).all() for x in (targets,legal,mean,scale)) or (np.asarray(scale)<=0).any():
+    if not all(np.isfinite(x).all() for x in (targets,legal,mean,scale)) or (scale<=0).any():
         raise ValueError('Nonfinite/invalid legal projection inputs')
-    chosen=[];available=np.ones(len(legal),bool);z=(legal-mean)/scale
-    for target in (targets-mean)/scale:
-        distance=np.sum((z-target)**2,axis=1);distance[~available]=np.inf
-        index=int(np.argmin(distance));available[index]=False;chosen.append(index)
-    return np.asarray(chosen,dtype=int)
+    if not len(targets):
+        return np.empty(0,dtype=int)
+    z=np.ascontiguousarray((legal-mean)/scale)
+    t=np.ascontiguousarray((targets-mean)/scale)
+    z_norm2=np.einsum('ij,ij->i',z,z)
+    if not (np.isfinite(z_norm2).all() and np.isfinite(t).all()):
+        raise FloatingPointError('Nonfinite standardized legal projection inputs')
+    chosen=np.empty(len(t),dtype=int);available=np.ones(len(legal),dtype=bool)
+    chunk=256
+    for start in range(0,len(t),chunk):
+        block=t[start:start+chunk]
+        scores=z_norm2[None,:]-2.0*(block@z.T)
+        for offset in range(len(block)):
+            row=scores[offset];row[~available]=np.inf
+            index=int(np.argmin(row));available[index]=False
+            chosen[start+offset]=index
+    return chosen
 
 
 def feature_inputs(view):

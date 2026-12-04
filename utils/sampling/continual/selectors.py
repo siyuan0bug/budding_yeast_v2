@@ -7,6 +7,7 @@ import numpy as np
 from ..baseline.authors import leverage_steps
 from ..baseline.clustering_sensitivity import distribution
 from ..baseline.eracs import weighted_omp
+from ..baseline.low_rank import sensitivity_scores as low_rank_sensitivity_scores
 from ..baseline.peaks import PEAKSStream, mean_hidden, candidate_scores
 from ..baseline.regression import gradient_bank
 from ..contracts import PoolInputs
@@ -33,17 +34,21 @@ def gradients(ctx, view):
 
 
 class RoundSelector:
-    def __init__(self, method, total_new, seed, directory, *, initial_budget=0):
+    def __init__(self, method, total_new, seed, directory, *, initial_budget=0, candidate_window='persistent'):
         self.method = method
         self.total_new = total_new
         self.final_budget = initial_budget + total_new
         self.seed = seed
         self.directory = directory
+        self.candidate_window = candidate_window
         self.lev = None
 
     def choose(self, ctx, count, used):
         rng = np.random.default_rng(ctx.seed)
         if self.method == 'lev_input':
+            if self.candidate_window == 'disjoint_shard':
+                result = select('lev_input', ctx, count)
+                return result.ids, np.ones(count), result.diagnostics
             if self.lev is None:
                 x = np.column_stack((ctx.pool.params, ctx.pool.initial))
                 scale = x.std(0)
@@ -57,7 +62,11 @@ class RoundSelector:
                     next(self.lev)
             return list(islice(self.lev, count)), np.ones(count), {}
         if self.method == 'clustering_sensitivity':
+            if self.candidate_window == 'disjoint_shard':
+                return self.cluster_shard(ctx, count, rng)
             return self.cluster(ctx, count, used, rng)
+        if self.method == 'low_rank' and self.candidate_window == 'disjoint_shard':
+            return self.low_rank_shard(ctx, count, rng)
         if self.method == 'peaks_regression':
             stream = PEAKSStream()
             stream.set_reference(mean_hidden(ctx.predictor, ctx.train.inputs), used)
@@ -83,6 +92,75 @@ class RoundSelector:
             factors = [1 / (len(ctx.pool.ids) * probability[row]) for row in draws]
             return draws, factors, result.diagnostics
         return result.ids, np.ones(count), result.diagnostics
+
+    def cluster_shard(self, ctx, count, rng):
+        """Per-round budgeted clustering sensitivity: 20% representatives enter training directly."""
+        n_reps = min(count, max(1, round(0.2 * count)))
+        p, centers, details = distribution(ctx, n_reps)
+        centers = np.asarray(centers, dtype=int)
+        if len(centers) != n_reps:
+            raise ValueError('Fewer distinct shard cluster representatives than budgeted')
+        remaining_draws = count - len(centers)
+        p = np.asarray(p, dtype=np.float64).copy()
+        p[centers] = 0.0
+        eligible = np.ones(len(p), dtype=bool)
+        eligible[centers] = False
+        if remaining_draws > 0:
+            if not eligible.any():
+                raise ValueError('No stochastic sampling domain after reserving shard representatives')
+            if p.sum() <= 0.0:
+                p = eligible.astype(np.float64)
+            p = p / p.sum()
+            draws = np.random.default_rng(ctx.seed + 1).choice(len(p), remaining_draws, replace=True, p=p)
+            draw_factors = 1.0 / (int(eligible.sum()) * p[draws])
+            chosen_local = np.r_[centers, draws]
+            factors = np.r_[np.ones(len(centers)), draw_factors]
+        else:
+            chosen_local = centers
+            factors = np.ones(len(centers))
+        path = self.directory / 'cluster_distribution.npz'
+        tmp = path.with_suffix('.next.npz')
+        np.savez(tmp, probabilities=p, centers=centers, ids=ctx.pool.ids)
+        os.replace(tmp, path)
+        return ctx.pool.ids[chosen_local], factors, {
+            'representative_slots': int(len(centers)),
+            'stochastic_slots': int(remaining_draws),
+            'shard_size': int(len(ctx.pool.ids)),
+            'zero_wasted_labels': True,
+            'center_loss_metric': details.get('center_loss_metric'),
+        }
+
+    def low_rank_shard(self, ctx, count, rng):
+        """Per-round budgeted low-rank sensitivity: 20% leverage landmarks enter training directly."""
+        embedding = ctx.predictor.features(ctx.pool, ctx.sketch_dim, latent=True)
+        n_landmarks = min(count, max(1, round(0.2 * count)))
+        scores, diagnostics = low_rank_sensitivity_scores(embedding, context=ctx, landmark_count=n_landmarks)
+        landmarks = np.asarray(diagnostics['landmark_positions'], dtype=int)
+        remaining_draws = count - len(landmarks)
+        p = np.asarray(scores, dtype=np.float64).copy()
+        p[landmarks] = 0.0
+        eligible = np.ones(len(p), dtype=bool)
+        eligible[landmarks] = False
+        if remaining_draws > 0:
+            if not eligible.any():
+                raise ValueError('No stochastic sampling domain after reserving shard landmarks')
+            if p.sum() <= 0.0:
+                p = eligible.astype(np.float64)
+            p = p / p.sum()
+            draws = np.random.default_rng(ctx.seed + 1).choice(len(p), remaining_draws, replace=True, p=p)
+            draw_factors = 1.0 / (int(eligible.sum()) * p[draws])
+            chosen_local = np.r_[landmarks, draws]
+            factors = np.r_[np.ones(len(landmarks)), draw_factors]
+        else:
+            chosen_local = landmarks
+            factors = np.ones(len(landmarks))
+        diagnostics.update(
+            landmark_slots=int(len(landmarks)),
+            stochastic_slots=int(remaining_draws),
+            shard_size=int(len(ctx.pool.ids)),
+            zero_wasted_labels=True,
+        )
+        return ctx.pool.ids[chosen_local], factors, diagnostics
 
     def cluster(self, ctx, count, used, rng):
         # Appendix C.1 reserves one fifth of the final budget for representatives.

@@ -14,7 +14,8 @@ BATCH = RESULTS / 'batches/common_rounds_5k_30k_100plus100'
 SHARED = RESULTS / 'shared/pool100k_5k_30k_100plus100'
 RUN_ROOT = RESULTS / 'protocol_5k_30k_100plus100'
 SCHEDULE = dict(epochs=200, acquisition_epochs=100, acquisition_rounds=10,
-                steps_per_epoch=235, warmup=10, lr_schedule='wsd')
+                steps_per_epoch=235, warmup=10, lr_schedule='wsd',
+                candidate_window='disjoint_shard', generation_mode='continuous')
 SEEDS = (42, 123, 1024)
 BASE = BenchmarkConfig()
 CONFIG = replace(BASE, budgets=(5000, 30000), epochs=(10, 200), warmup=(5, 10))
@@ -82,7 +83,7 @@ def expected_files(method):
     if method in ('power', 'topk'):
         files += ['model/member_1/model.ckpt', 'eval_ensemble/global_metrics_denorm.json',
                   'eval_ensemble/per_mutant_metrics.csv', 'eval_ensemble/per_synth_test_metrics.csv']
-    if method in ('ogas_round', 'oed_temporal', 'hggs_gf_mgs', 'random_generate'):
+    if method in ('ogas_round', 'oed_temporal', 'hggs_gf_mgs', 'breed', 'random_generate'):
         files += ['data/ode_attempts.jsonl', 'data/acquisition.jsonl']
     if method == 'hggs_gf_mgs':
         files.append('data/hggs_round_gf.json')
@@ -107,6 +108,10 @@ def verify_result(directory, method):
         raise ValueError(f'Unexpected completed protocol in {directory}')
     if report['ensemble_members'] != (2 if method in ('power', 'topk') else 1):
         raise ValueError('Unexpected ensemble size')
+    if (config.get('continual', {}).get('candidate_window') == 'disjoint_shard'
+            and 'unique_labels_accessed' in report
+            and int(report['unique_labels_accessed']) > 30000):
+        raise ValueError(f"Exceeded strict 30k ODE/label budget: {report['unique_labels_accessed']}")
     if report['generation_costs'] is not None and not any((directory/'data/chunks').glob('block_*.npz')):
         raise ValueError('Missing generated data blocks')
     for rel in (expected_files(method) if compact else legacy_files(method)):

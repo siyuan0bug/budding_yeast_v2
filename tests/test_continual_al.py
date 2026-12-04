@@ -354,3 +354,158 @@ def test_30k_cluster_representatives_use_final_budget(tmp_path, monkeypatch):
         assert len(chosen) == len(factors) == 10
         reps.extend(chosen[:details['representative_slots']])
     assert sorted(reps) == list(range(24))
+
+
+@pytest.mark.parametrize('method', ['random', 'power', 'lev_input', 'clustering_sensitivity', 'low_rank'])
+def test_disjoint_shard_track1_respects_seed_random_order_and_strict_label_budget(tmp_path, method):
+    source, _ = make_pool(tmp_path / 'pool', count=60)
+    cfg = replace(config(), budgets=(4, 12), epochs=(1, 4), warmup=(0, 0), batch_size=4)
+    root = prepare_protocol({'mutation': source, 'lhs': source}, tmp_path / 'protocol', cfg)
+    c_cfg = dict(
+        epochs=4, acquisition_epochs=2, acquisition_rounds=2,
+        candidate_window='disjoint_shard', generation_mode='continuous',
+    )
+    output = run_continual(root, 'mutation', method, tmp_path / 'runs', diagnostic_only=True, continual_config=c_cfg)
+    report = json.loads((output / 'completion.json').read_text())
+    with np.load(root / 'mutation_split.npz') as z:
+        ref = set(map(int, z['initial']))
+        ordered = [int(r) for r in z['random_order'] if int(r) not in ref]
+        expected_shards = [set(map(int, s)) for s in np.array_split(ordered, 2)]
+    assert report['candidate_window'] == 'disjoint_shard'
+    assert report['unique_labels_accessed'] <= 12
+    assert report['unique_labels_accessed'] == report['unique_training_inputs']
+    assert report['unique_unlabeled_candidates_seen'] == len(ordered)
+    assert [s['selection']['candidate_pool_evaluated'] for s in report['stage_records'][:2]] == [len(s) for s in expected_shards]
+    with (output / 'acquisitions.csv').open() as fh:
+        rows = list(csv.DictReader(fh))
+    assert len(rows) == 8
+    r1_ids = {int(r['source_row']) for r in rows[:4]}
+    r2_ids = {int(r['source_row']) for r in rows[4:]}
+    assert r1_ids <= expected_shards[0] and r2_ids <= expected_shards[1]
+    assert not (r1_ids & r2_ids)
+
+
+@pytest.mark.parametrize('method', ['ogas_round', 'breed', 'oed_temporal', 'hggs_gf_mgs'])
+def test_continuous_track2_pool_free_synthesis_and_surrogate_gf(tmp_path, method, monkeypatch):
+    from budding_yeast_v2.utils.sampling.continual import generation
+    from budding_yeast_v2.utils.sampling.baseline.ogas import OGASConfig
+    monkeypatch.setattr(generation, 'SIM_CHUNK_SIZE', 2)
+    if method == 'ogas_round':
+        monkeypatch.setattr(generation, 'OGASConfig', lambda **_: OGASConfig(width=16, updates=1, diffusion_steps=4, sampling_steps=4, exploration=.3))
+    source, _ = make_pool(tmp_path / 'pool', count=60)
+    rounds = 4 if method == 'hggs_gf_mgs' else 2
+    final_b = 4 + 2 * rounds
+    cfg = replace(config(), budgets=(4, final_b), epochs=(1, rounds + 2), warmup=(0, 0), batch_size=4)
+    root = prepare_protocol({'mutation': source, 'lhs': source}, tmp_path / 'protocol', cfg)
+    c_cfg = dict(
+        epochs=rounds + 2, acquisition_epochs=rounds, acquisition_rounds=rounds,
+        workers=1, candidate_window='disjoint_shard', generation_mode='continuous',
+    )
+    output = run_continual(root, 'mutation', method, tmp_path / 'runs', diagnostic_only=True, continual_config=c_cfg)
+    report = json.loads((output / 'completion.json').read_text())
+    assert report['generation_mode'] == 'continuous'
+    assert report['unique_labels_accessed'] == final_b
+    assert report['unique_training_inputs'] == final_b
+    assert any((output / 'data/chunks').glob('block_*.npz'))
+    if method == 'hggs_gf_mgs':
+        from budding_yeast_v2.utils.sampling.continual.hggs import RoundGF
+        from types import SimpleNamespace
+        # Verify 10-round production budget splits 50/50 -> 5 GF + 5 MGS.
+        gf10 = RoundGF(tmp_path / 'gf10_check', cfg, SimpleNamespace(initial_rows=np.arange(5000)),
+                       {}, None, tuple(range(5000, 30001, 2500)), surrogate_gf=True)
+        assert gf10.gf_rounds == 5 and gf10.gf_end_budget == 17500
+        phases = [s['selection']['diagnostics']['phase'] for s in report['stage_records'][:rounds]]
+        assert phases == ['gf_surrogate_boundary', 'gf_surrogate_boundary', 'mgs', 'mgs']
+        with (output / 'acquisitions.csv').open() as fh:
+            slots = list(csv.DictReader(fh))
+        assert [r['source_kind'] for r in slots] == ['pool'] * 4 + ['generated'] * 4
+    if method == 'breed':
+        assert report['generation_costs']['breed_cycles'] == 2
+
+
+def test_domain_lhs_run_config_validation_and_gemm_projection_exact(tmp_path):
+    from pathlib import Path
+    import shutil
+    from budding_yeast_v2.utils.sampling.generation.domain import FrozenBuddingDomain, project_legal_targets
+
+    real_lhs = Path('/home/users/zsy/mydata/budding_yeast/offline_pools/lhs_matched_100000_seed42/lhs_specification.json')
+    if real_lhs.is_file():
+        dom = FrozenBuddingDomain('lhs', 42, tmp_path / 'lhs_ok', lhs_config=real_lhs)
+        assert dom.kind == 'lhs'
+        # Tampered run_config sha256 must be rejected.
+        bad_dir = tmp_path / 'bad_lhs'
+        bad_dir.mkdir()
+        shutil.copyfile(real_lhs, bad_dir / 'lhs_specification.json')
+        rc = json.loads((real_lhs.parent / 'run_config.json').read_text())
+        rc['lhs_spec_sha256'] = '0' * 64
+        (bad_dir / 'run_config.json').write_text(json.dumps(rc))
+        with pytest.raises(ValueError, match='frozen mutation ranges'):
+            FrozenBuddingDomain('lhs', 42, tmp_path / 'lhs_bad', lhs_config=bad_dir / 'lhs_specification.json')
+
+    rng = np.random.default_rng(7)
+    legal = rng.normal(size=(300, 12))
+    targets = rng.normal(size=(40, 12))
+    mean = legal.mean(0)
+    scale = legal.std(0)
+    got = project_legal_targets(targets, legal, mean, scale)
+    z = (legal - mean) / scale
+    avail = np.ones(len(legal), dtype=bool)
+    expected = []
+    for t in (targets - mean) / scale:
+        d = np.sum((z - t) ** 2, axis=1)
+        d[~avail] = np.inf
+        idx = int(np.argmin(d))
+        avail[idx] = False
+        expected.append(idx)
+    np.testing.assert_array_equal(got, expected)
+
+
+def test_continuous_track2_lhs_breed_and_oed_midround_resume(tmp_path, monkeypatch):
+    from pathlib import Path
+    from budding_yeast_v2.utils.sampling.continual import generation
+    real_lhs = Path('/home/users/zsy/mydata/budding_yeast/offline_pools/lhs_matched_100000_seed42/lhs_specification.json')
+    if not real_lhs.is_file():
+        pytest.skip('Real LHS specification not available')
+    monkeypatch.setattr(generation, 'SIM_CHUNK_SIZE', 1)
+    source, _ = make_pool(tmp_path / 'pool', count=40)
+    cfg = replace(config(), budgets=(4, 8), epochs=(1, 4), warmup=(0, 0), batch_size=4)
+    root = prepare_protocol({'mutation': source, 'lhs': source}, tmp_path / 'protocol', cfg)
+    c_cfg = dict(
+        epochs=4, acquisition_epochs=2, acquisition_rounds=2,
+        workers=1, candidate_window='disjoint_shard', generation_mode='continuous',
+    )
+    # 1) LHS Breed end-to-end using real lhs_specification.json (verifies run_config.json provenance too).
+    out_breed = run_continual(
+        root, 'lhs', 'breed', tmp_path / 'runs_breed',
+        diagnostic_only=True, lhs_config=real_lhs, continual_config=c_cfg,
+    )
+    rep_breed = json.loads((out_breed / 'completion.json').read_text())
+    assert rep_breed['unique_labels_accessed'] == 8
+    assert rep_breed['generation_costs']['breed_cycles'] == 2
+
+    # 2) LHS OED with injected mid-round crash after committing first row of round 1.
+    orig_acq = generation._acquire_continuous
+    crashed = {'done': False}
+    def flaky_acq(target, domain, store, policy, executor, directory, **kwargs):
+        if not crashed['done'] and store.count == 4:
+            crashed['done'] = True
+            orig_acq(5, domain, store, policy, executor, directory, **kwargs)
+            raise RuntimeError('injected continuous mid-round crash')
+        return orig_acq(target, domain, store, policy, executor, directory, **kwargs)
+    with monkeypatch.context() as ctx:
+        ctx.setattr(generation, '_acquire_continuous', flaky_acq)
+        with pytest.raises(RuntimeError, match='injected continuous mid-round crash'):
+            run_continual(
+                root, 'lhs', 'oed_temporal', tmp_path / 'runs_oed',
+                diagnostic_only=True, lhs_config=real_lhs, continual_config=c_cfg,
+            )
+    out_oed = run_continual(
+        root, 'lhs', 'oed_temporal', tmp_path / 'runs_oed',
+        diagnostic_only=True, lhs_config=real_lhs, continual_config=c_cfg,
+    )
+    rep_oed = json.loads((out_oed / 'completion.json').read_text())
+    assert rep_oed['unique_labels_accessed'] == 8 and rep_oed['unique_training_inputs'] == 8
+    events = [json.loads(line) for line in (out_oed / 'data/acquisition.jsonl').read_text().splitlines()]
+    assert [e['observations'] for e in events if e['valid']] == [4, 4, 6, 6]
+
+
