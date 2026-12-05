@@ -141,7 +141,7 @@ class FakePredictor:
     def features(self,inputs,dimension,latent=False):return np.column_stack((inputs.params[:,:2],inputs.initial[:,0])).astype(np.float32)
 
 
-@pytest.mark.parametrize('name',['random','topk','power','max_dist_pred','coreset_ll','lcmd_ll','bait_ll','vessal_penultimate','lev_input'])
+@pytest.mark.parametrize('name',['random','topk','power','max_dist_pred','coreset_ll','lcmd_ll','bait_ll','vessal_penultimate','lev_ll','lev_input'])
 def test_author_and_geometric_selectors_use_input_views_and_repeat_seed(name):
     rng=np.random.default_rng(4);p=rng.normal(size=(20,141));ic=rng.normal(size=(20,39))
     pool=PoolInputs(np.arange(20),p,ic)

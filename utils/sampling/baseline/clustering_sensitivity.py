@@ -166,8 +166,18 @@ def distribution(context, clusters=None):
     loss_by_cluster = np.zeros(clusters, dtype=np.float64)
     center_loss, loss_metric = queried_losses(context, representatives)
     loss_by_cluster[present] = center_loss
-    holder = .1
-    scores = loss_by_cluster[assignments] + holder * distance
+    # Axiotis2024 Appendix C.2: calibrate Holder constant lambda to the active
+    # embedding distance scale so lambda * median(dist) matches 0.1 * median(loss),
+    # and apply a gentle floor (0.1 * median(loss)) to prevent near-zero p_i explosions.
+    pos_loss = center_loss[center_loss > 0.0]
+    pos_dist = distance[distance > 0.0]
+    med_loss = float(np.median(pos_loss)) if len(pos_loss) else 0.0
+    med_dist = float(np.median(pos_dist)) if len(pos_dist) else 0.0
+    holder_ratio = 0.1
+    holder = float(holder_ratio * med_loss / med_dist) if (med_loss > 0.0 and med_dist > 0.0) else holder_ratio
+    loss_floor = 0.1 * med_loss
+    base_loss = np.maximum(loss_by_cluster[assignments], loss_floor) if loss_floor > 0.0 else loss_by_cluster[assignments]
+    scores = base_loss + holder * distance
     if not np.isfinite(scores).all() or (scores < 0).any():
         raise ValueError('Invalid clustering-sensitivity scores')
     if scores.sum() == 0:
@@ -176,7 +186,9 @@ def distribution(context, clusters=None):
     else:
         probabilities = scores / scores.sum()
         degeneracy = None
-    return probabilities, representatives, dict(holder=holder, center_loss_metric=loss_metric,
+    return probabilities, representatives, dict(holder=holder, holder_ratio=holder_ratio,
+        loss_floor=loss_floor, median_center_loss=med_loss, median_distance_sq=med_dist,
+        center_loss_metric=loss_metric,
         center_queries=context.pool.ids[representatives].tolist(), degeneracy=degeneracy)
 
 

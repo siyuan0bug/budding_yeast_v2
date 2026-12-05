@@ -93,6 +93,55 @@ def test_pre_masked_nonfinite_event_is_not_nan_times_zero(monkeypatch):
     assert score[0]==0 and details['masked_nonfinite_points']==1
 
 
+def test_lev_ll_is_norm_scale_invariant_and_independent():
+    import sys
+    from budding_yeast_v2.utils.sampling.contracts import PoolInputs, QueriedTraining, SamplingContext
+    from budding_yeast_v2.utils.sampling.registry import select as registry_select
+    rng = np.random.default_rng(7)
+    base = rng.normal(size=(24, 16)).astype(np.float32)
+    # Inflate half the rows by 500x: unit-normalized lev_ll must be strictly invariant.
+    scaled = base.copy()
+    scaled[:12] *= 500.0
+    pool = PoolInputs(np.arange(24), np.zeros((24, 3), dtype=np.float32), np.zeros((24, 2), dtype=np.float32))
+    train = QueriedTraining(pool, np.zeros((24, 2, 4), dtype=np.float32))
+    ctx_a = SamplingContext(pool, train, SimpleNamespace(features=lambda p, d, latent: base if latent else None), seed=42, device='cpu', sketch_dim=16)
+    ctx_b = SamplingContext(pool, train, SimpleNamespace(features=lambda p, d, latent: scaled if latent else None), seed=42, device='cpu', sketch_dim=16)
+    res_a = registry_select('lev_ll', ctx_a, 8)
+    res_b = registry_select('lev_ll', ctx_b, 8)
+    np.testing.assert_array_equal(res_a.ids, res_b.ids)
+    assert res_a.diagnostics['row_l2_normalized'] is True
+    assert res_a.diagnostics['regularization'] == pytest.approx(1e-5)
+    assert res_a.diagnostics['source']['runtime_reference_dependency'] is False
+    assert 'Lev' not in sys.modules
+
+
+def test_pre_channel_scale_modulation_balances_stiff_species(monkeypatch):
+    from budding_yeast_v2.utils.sampling.contracts import PoolInputs, QueriedTraining, SamplingContext
+    monkeypatch.setattr(pre, 'rhs', lambda y, p, t: torch.zeros_like(y))
+    # Channel 26 has 100x larger derivative slope than channel 1 on both train & candidates.
+    t = np.linspace(0.0, 1.0, 40)
+    y_train = np.zeros((4, 39, 40), dtype=np.float32)
+    y_train[:, 1] = 0.1 * t[None, :]
+    y_train[:, 26] = 10.0 * t[None, :]
+    y_cand = np.zeros((2, 39, 40), dtype=np.float32)
+    # Candidate 0 has 3x anomaly on gentle channel 1; Candidate 1 has 1.2x anomaly on stiff channel 26.
+    y_cand[0, 1] = 0.3 * t; y_cand[0, 26] = 10.0 * t
+    y_cand[1, 1] = 0.1 * t; y_cand[1, 26] = 12.0 * t
+    train_inputs = PoolInputs(np.arange(4), np.ones((4, 141), dtype=np.float32), y_train[:, :, 0])
+    cand_inputs = PoolInputs(np.arange(10, 12), np.ones((2, 141), dtype=np.float32), y_cand[:, :, 0])
+    def batches(view, *, physical=False):
+        data = y_train if view is train_inputs else y_cand
+        yield 0, torch.from_numpy(data)
+    ctx = SamplingContext(cand_inputs, QueriedTraining(train_inputs, y_train),
+                          SimpleNamespace(batches=batches), seed=42, device='cpu')
+    res = pre.select(ctx, 1, 'physics_pre_topk')
+    # After per-channel modulation, candidate 0 (3x+1x=4) beats candidate 1 (1x+1.2x=2.2).
+    assert res.ids.tolist() == [10]
+    assert len(res.diagnostics['channel_scale']) == 39
+    with pytest.raises(ValueError, match='39D'):
+        pre.residual_scores(y_cand, np.ones((2, 141)), channel_scale=np.ones(5))
+
+
 @pytest.mark.parametrize('opposed,triggered',[(False,False),(True,True)])
 def test_eracs_default_threshold_executes_both_real_snr_branches(tmp_path,monkeypatch,opposed,triggered):
     from budding_yeast_v2.utils.sampling.dynamic.callback import DynamicConfig,DynamicSelection

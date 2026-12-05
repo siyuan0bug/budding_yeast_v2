@@ -45,15 +45,17 @@ def vessal_penultimate(features,budget,seed,device='cpu'):
 
 
 @torch.no_grad()
-def leverage_steps(features,budget,seed,device='cpu',block_size=1024,step_size=2):
+def leverage_steps(features,budget,seed,device='cpu',block_size=1024,step_size=2,lmbda=1e-5):
     # Early Gram matrices are rank deficient. Float32 can lose the 1e-5
     # ridge when feature magnitudes are large; factor/solve in float64.
     features=np.asarray(features,dtype=np.float64)
+    lmbda=float(lmbda)
     if (features.ndim!=2 or not features.shape[1] or not np.isfinite(features).all()
             or not isinstance(budget,(int,np.integer)) or not 0<budget<=len(features)
             or not isinstance(block_size,(int,np.integer)) or block_size<1
-            or not isinstance(step_size,(int,np.integer)) or step_size<1):
-        raise ValueError('Lev requires finite feature rows and a valid integer budget/block/step')
+            or not isinstance(step_size,(int,np.integer)) or step_size<1
+            or not np.isfinite(lmbda) or lmbda<=0):
+        raise ValueError('Lev requires finite feature rows and a valid integer budget/block/step and positive lmbda')
     blocks=[np.arange(i,min(i+block_size,len(features))) for i in range(0,len(features),block_size)]
     raw=np.asarray([len(b) for b in blocks])*budget/len(features)
     quotas=np.floor(raw).astype(int)
@@ -70,7 +72,7 @@ def leverage_steps(features,budget,seed,device='cpu',block_size=1024,step_size=2
         local=rng.choice(len(block),size=step,replace=False).tolist()
         yield block[local]
         gram=x[local].T@x[local]
-        regularizer=1e-5*torch.eye(x.shape[1],device=device,dtype=x.dtype)
+        regularizer=lmbda*torch.eye(x.shape[1],device=device,dtype=x.dtype)
         for _ in range(1,math.ceil(quota/step)):
             covariance=gram/len(local)+regularizer
             lower=torch.linalg.cholesky(covariance)
@@ -90,10 +92,10 @@ def leverage_steps(features,budget,seed,device='cpu',block_size=1024,step_size=2
             yield block[next_ids]
 
 
-def leverage(features,budget,seed,device='cpu',block_size=1024,step_size=2):
-    selected=np.concatenate(list(leverage_steps(features,budget,seed,device,block_size,step_size)))
+def leverage(features,budget,seed,device='cpu',block_size=1024,step_size=2,lmbda=1e-5):
+    selected=np.concatenate(list(leverage_steps(features,budget,seed,device,block_size,step_size,lmbda=lmbda)))
     if len(selected)!=budget or len(np.unique(selected))!=budget:
         raise RuntimeError('Lev failed its exact unique selection budget')
     return selected,dict(source=source_record('LevDataDiversity'),
-        block_size=block_size,step_size=step_size,regularization=1e-5,
+        block_size=block_size,step_size=step_size,regularization=float(lmbda),
         linear_algebra_dtype='float64',exact_block_quotas=np.bincount(selected//block_size, minlength=math.ceil(len(features)/block_size)).tolist())

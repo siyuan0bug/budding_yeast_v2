@@ -22,7 +22,7 @@ PYTHON = '/home/users/zsy/.conda/envs/neuralop/bin/python'
 PROFILE = profile(CONFIG)
 LHS_SPEC = DATA / 'offline_pools/lhs_matched_100000_seed42/lhs_specification.json'
 GPUS = (0, 1, 2, 3)
-GPU_CAPACITY = {0: 4, 1: 4, 2: 4, 3: 4}
+GPU_CAPACITY = {0: 3, 1: 3, 2: 3, 3: 3}
 MAX_TOTAL_JOBS = sum(GPU_CAPACITY.values())
 MAX_ODE_GEN_JOBS = 5
 MAX_PEAKS_JOBS = 2
@@ -37,7 +37,7 @@ POOLS = ('mutation',)
 # Track 2 (4 pool-free continuous query-synthesis methods with live on-demand ODEs)
 METHODS = tuple(('continual', method) for method in (
     'random', 'power', 'lcmd_ll', 'vessal_penultimate', 'physics_pre_power',
-    'low_rank', 'clustering_sensitivity', 'lev_input',
+    'low_rank', 'clustering_sensitivity', 'lev_ll',
     'ogas_round', 'breed', 'hggs_gf_mgs', 'oed_temporal'))
 ODE_METHODS = {'hggs_gf_mgs', 'ogas_round', 'oed_temporal', 'breed'}
 

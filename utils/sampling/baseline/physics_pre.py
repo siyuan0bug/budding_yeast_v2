@@ -1,11 +1,10 @@
-"""Polanska Eq.5 and nearest-queried-reference normalization, adapted to events."""
+"""Polanska Eq.5 ODE residual with CP-PRE per-channel calibration modulation."""
 import numpy as np
 import torch
-from sklearn.neighbors import NearestNeighbors
 
 from budding_yeast_v2.utils.physics.canonical_rhs import rhs
 from .uncertainty import _power_sample_indices
-from ..contracts import SamplingResult
+from ..contracts import PoolInputs, SamplingResult
 
 
 def continuous_mask(y, window=4):
@@ -33,7 +32,7 @@ def continuous_mask(y, window=4):
     return ~near
 
 
-def residual_scores(trajectories, params, horizon=210., *, sample_ids=None, return_diagnostics=False):
+def _continuous_residual(trajectories, params, horizon=210., *, sample_ids=None):
     y = torch.as_tensor(np.asarray(trajectories).copy(), dtype=torch.float64)
     p = torch.as_tensor(np.asarray(params).copy(), dtype=torch.float64)
     if (y.ndim!=3 or y.shape[1]!=39 or y.shape[-1]<5 or p.ndim!=2 or len(p)!=len(y)
@@ -65,39 +64,89 @@ def residual_scores(trajectories, params, horizon=210., *, sample_ids=None, retu
     derivative = (y[:, :, 2:] - y[:, :, :-2]) / (2 * dt)
     time = torch.linspace(dt, horizon - dt, y.shape[-1] - 2, dtype=y.dtype)
     predicted_rhs = rhs(y[:, :, 1:-1].transpose(1, 2), p, time).transpose(1, 2)
-    error = (derivative - predicted_rhs).abs().mean(1)
-    invalid=mask&~torch.isfinite(error)
+    abs_error = (derivative - predicted_rhs).abs()
+    finite_ch = torch.isfinite(abs_error).all(1)
+    invalid = mask & ~finite_ch
     if invalid.any():
         bad=ids[invalid.any(1).numpy()].tolist()
         raise FloatingPointError(f'Physics-PRE nonfinite ODE residual on continuous stencils; sample_ids={bad}')
-    # Multiplication would propagate NaN from a masked singular event point.
-    scores=(torch.where(mask,error,0.).sum(1)/mask.sum(1)).numpy()
     diagnostics=dict(adaptive_event_padding=[dict(sample_id=int(ids[i]),window=int(windows[i]),
         continuous_stencils=int(mask[i].sum())) for i in torch.where(windows<4)[0].tolist()],
         minimum_continuous_stencils=int(mask.sum(1).min()),
-        masked_nonfinite_points=int((~mask&~torch.isfinite(error)).sum()))
+        masked_nonfinite_points=int((~mask&~finite_ch).sum()))
+    return abs_error, mask, diagnostics
+
+
+def residual_scores(trajectories, params, horizon=210., *, sample_ids=None,
+                    channel_scale=None, return_diagnostics=False):
+    abs_error, mask, diagnostics = _continuous_residual(
+        trajectories, params, horizon, sample_ids=sample_ids
+    )
+    if channel_scale is not None:
+        scale = np.asarray(channel_scale, dtype=np.float64)
+        if scale.shape != (39,) or not np.isfinite(scale).all() or (scale <= 0).any():
+            raise ValueError('PRE channel_scale must be a finite positive 39D vector')
+        abs_error = abs_error / torch.as_tensor(scale, dtype=abs_error.dtype)[None, :, None]
+    error = abs_error.mean(1)
+    # Multiplication would propagate NaN from a masked singular event point.
+    scores=(torch.where(mask,error,0.).sum(1)/mask.sum(1)).numpy()
     return (scores,diagnostics) if return_diagnostics else scores
 
 
+def calibration_channel_scale(context, *, max_samples=512, floor=1e-3):
+    """CP-PRE per-channel modulation scale from already-queried training inputs."""
+    train_inputs = context.train.inputs
+    n_train = len(train_inputs.ids)
+    if n_train > max_samples:
+        pick = np.sort(np.random.default_rng(context.seed).choice(n_train, max_samples, replace=False))
+        ref_view = PoolInputs(train_inputs.ids[pick], train_inputs.params[pick], train_inputs.initial[pick])
+    else:
+        ref_view = train_inputs
+    sum_sq = np.zeros(39, dtype=np.float64)
+    total_stencils = 0
+    padding_audit = []
+    masked_nonfinite = 0
+    for start, predicted in context.predictor.batches(ref_view, physical=True):
+        end = start + len(predicted)
+        abs_error, mask, details = _continuous_residual(
+            predicted.numpy(), ref_view.params[start:end], sample_ids=ref_view.ids[start:end]
+        )
+        padding_audit.extend(details['adaptive_event_padding'])
+        masked_nonfinite += details['masked_nonfinite_points']
+        valid_sq = torch.where(mask[:, None, :], abs_error.square(), 0.0)
+        sum_sq += valid_sq.sum((0, 2)).numpy()
+        total_stencils += int(mask.sum().item())
+    rms = np.sqrt(sum_sq / max(total_stencils, 1))
+    scale = np.maximum(rms, float(floor))
+    return scale, dict(
+        calibration_samples=int(len(ref_view.ids)),
+        calibration_stencils=int(total_stencils),
+        padding_audit=padding_audit,
+        masked_nonfinite_points=int(masked_nonfinite),
+    )
+
+
 def select(context, budget, name):
-    audit=dict(training_reference=[],candidates=[],masked_nonfinite_points=0)
-    def audited_scores(y,p,ids,role):
-        values,details=residual_scores(y,p,sample_ids=ids,return_diagnostics=True)
-        audit[role].extend(details['adaptive_event_padding'])
-        audit['masked_nonfinite_points']+=details['masked_nonfinite_points']
-        return values
-    refs = np.concatenate([audited_scores(context.train.trajectories[i:i + 64],
-        context.train.inputs.params[i:i + 64],context.train.inputs.ids[i:i + 64],'training_reference')
-        for i in range(0, len(context.train.inputs.ids), 64)])
-    scale = context.predictor.normalization.p_std.detach().cpu().numpy()
-    nearest = NearestNeighbors(n_neighbors=1).fit(context.train.inputs.params / scale)
+    floor = 1e-3
+    channel_scale, cal_audit = calibration_channel_scale(context, max_samples=512, floor=floor)
+    audit = dict(
+        calibration_reference=cal_audit['padding_audit'],
+        candidates=[],
+        masked_nonfinite_points=cal_audit['masked_nonfinite_points'],
+    )
     scores = np.empty(len(context.pool.ids), dtype=np.float64)
-    floor = 1e-6
     for start, predicted in context.predictor.batches(context.pool, physical=True):
         end = start + len(predicted)
         params = context.pool.params[start:end]
-        reference_ids = nearest.kneighbors(params / scale, return_distance=False)[:, 0]
-        scores[start:end] = audited_scores(predicted.numpy(),params,context.pool.ids[start:end],'candidates') / np.maximum(refs[reference_ids], floor)
+        values, details = residual_scores(
+            predicted.numpy(), params,
+            sample_ids=context.pool.ids[start:end],
+            channel_scale=channel_scale,
+            return_diagnostics=True,
+        )
+        audit['candidates'].extend(details['adaptive_event_padding'])
+        audit['masked_nonfinite_points'] += details['masked_nonfinite_points']
+        scores[start:end] = values
     if not np.isfinite(scores).all():
         raise ValueError('Nonfinite normalized PRE acquisition score')
     if name == 'physics_pre_topk':
@@ -107,8 +156,11 @@ def select(context, budget, name):
             torch.manual_seed(context.seed)
             indices = _power_sample_indices(scores, budget).numpy()
     return SamplingResult(context.pool.ids[indices], diagnostics=dict(
-        source='Polanska2026 Eq.5 and nearest training truth residual normalization',
-        task_adaptation='canonical 39D ODE, central difference, predicted-event mask',
-        reference_floor=floor, parameter_distance='training-Z-score Euclidean',
+        source='Polanska2026 Eq.5 + CP-PRE per-channel calibration modulation',
+        task_adaptation='canonical 39D ODE, central difference, predicted-event mask, per-channel RMS modulation (no nearest-truth division)',
+        channel_scale=channel_scale.tolist(),
+        channel_scale_floor=floor,
+        calibration_samples=cal_audit['calibration_samples'],
         event_padding_audit=audit,
-        selected_scores=scores[indices].tolist(), training_reference_labels_only=True))
+        selected_scores=scores[indices].tolist(),
+        training_reference_labels_only=True))

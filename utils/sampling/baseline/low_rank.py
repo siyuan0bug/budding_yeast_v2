@@ -83,7 +83,7 @@ def _rbf_krr_scores(embedding, centers, losses, scale, ridge, device):
 def sensitivity_scores(embedding, *, context, landmark_count=None):
     # Estimate row leverage in the leading feature subspace.
     rank = min(32, *embedding.shape)
-    left, singular, _ = randomized_svd(embedding, n_components=rank, random_state=context.seed)
+    left, singular, right_t = randomized_svd(embedding, n_components=rank, random_state=context.seed)
     active = singular > singular[0] * np.finfo(singular.dtype).eps * max(embedding.shape)
     leverage = np.square(left[:, active].astype(np.float64)).sum(axis=1)
     if landmark_count is None:
@@ -106,11 +106,32 @@ def sensitivity_scores(embedding, *, context, landmark_count=None):
     scores = _rbf_krr_scores(embedding, centers, losses, scale, ridge, device)
     if not np.isfinite(scores).all():
         raise FloatingPointError('Nonfinite RBF landmark loss estimate')
-    return np.maximum(scores, 0), dict(
-        source='Cohen-Addad2026 section 4.2', representation='projected FNO last hidden layer',
+    krr_pos = np.maximum(scores, 0.0)
+    # Cohen-Addad2026 Algorithm 1 & section 4.2.1: keep orthogonal residual
+    # penalty lambda * ||x - Proj_V(x)||_2^2 outside the rank-r SVD subspace.
+    x64 = np.asarray(embedding, dtype=np.float64)
+    basis = right_t[active].astype(np.float64)
+    residual = x64 - (x64 @ basis.T) @ basis
+    resid_sq = np.einsum('ij,ij->i', residual, residual)
+    x_scale = float(np.mean(np.einsum('ij,ij->i', x64, x64))) if len(x64) else 0.0
+    pos_resid = resid_sq[resid_sq > 1e-12 * max(x_scale, 1.0)]
+    pos_krr = krr_pos[krr_pos > 0.0]
+    lambda_ratio = 0.5
+    if len(pos_resid) and len(pos_krr):
+        lambda_ = float(lambda_ratio * np.median(pos_krr) / np.median(pos_resid))
+    elif len(pos_resid) and np.any(losses > 0.0):
+        lambda_ = float(lambda_ratio * np.median(losses[losses > 0.0]) / np.median(pos_resid))
+    else:
+        lambda_ = 0.0
+    combined = krr_pos + lambda_ * resid_sq
+    return combined, dict(
+        source='Cohen-Addad2026 section 4.2.1 (KRR + orthogonal subspace residual)',
+        representation='projected FNO last hidden layer',
         landmark_ids=context.pool.ids[landmarks].tolist(), landmark_positions=landmarks.tolist(),
         landmark_loss=metric, leverage_rank=rank, ridge=ridge, rbf_scale=float(scale),
-        gamma=0., lambda_=0., basis_queries_to_ode=0)
+        gamma=0., lambda_=lambda_, orthogonal_residual_ratio=lambda_ratio if lambda_ > 0.0 else 0.0,
+        orthogonal_residual_median=float(np.median(resid_sq)) if len(resid_sq) else 0.0,
+        basis_queries_to_ode=0)
 
 
 def select(context,budget,name='low_rank'):

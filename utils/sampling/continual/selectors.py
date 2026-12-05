@@ -128,6 +128,8 @@ class RoundSelector:
             'shard_size': int(len(ctx.pool.ids)),
             'zero_wasted_labels': True,
             'center_loss_metric': details.get('center_loss_metric'),
+            'holder_lambda': details.get('holder'),
+            'loss_floor': details.get('loss_floor'),
         }
 
     def low_rank_shard(self, ctx, count, rng):

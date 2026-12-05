@@ -52,6 +52,19 @@ def select(context, budget, name):
         order = rng.permutation(len(pool.ids))
         local, diagnostics = vessal_penultimate(features[order], budget, context.seed, context.device)
         indices = order[local]
+    elif name == 'lev_ll':
+        raw = context.predictor.features(pool, context.sketch_dim, latent=True).astype(np.float64)
+        norms = np.linalg.norm(raw, axis=1, keepdims=True)
+        features = raw / np.maximum(norms, 1e-12)
+        order = rng.permutation(len(pool.ids))
+        local, diagnostics = leverage(
+            features[order], budget, context.seed, context.device,
+            block_size=1024, step_size=2, lmbda=1e-5,
+        )
+        indices = order[local]
+        diagnostics['representation'] = 'unit-normalized projected FNO last hidden layer (L2=1)'
+        diagnostics['sketch_dimension'] = int(context.sketch_dim)
+        diagnostics['row_l2_normalized'] = True
     elif name == 'lev_input':
         full = np.concatenate((pool.params, pool.initial), axis=1)
         scale = full.std(0)

@@ -136,6 +136,60 @@ def test_low_rank_interpolates_only_queried_landmark_losses(monkeypatch):
     np.testing.assert_allclose(scores, np.maximum(expected, 0.), atol=1e-10)
 
 
+def test_low_rank_restores_orthogonal_residual_when_dim_exceeds_rank(monkeypatch):
+    from sklearn.kernel_ridge import KernelRidge
+    from sklearn.utils.extmath import randomized_svd
+    from budding_yeast_v2.utils.sampling.baseline import low_rank
+    x = np.random.default_rng(23).normal(size=(60, 64))
+    labels = np.linspace(0.05, 2.0, len(x))
+    # Force some landmark losses to 0 so pure KRR can go <= 0 on outliers.
+    labels[:10] = 0.0
+    queries = []
+    def read_losses(context, positions):
+        queries.extend(positions)
+        return labels[positions], 'SafeRelativeL2Loss'
+    monkeypatch.setattr(low_rank, 'queried_losses', read_losses)
+    context = SimpleNamespace(seed=42, pool=SimpleNamespace(ids=np.arange(len(x))))
+    scores, details = sensitivity_scores(x, context=context)
+    assert details['lambda_'] > 0.0 and details['orthogonal_residual_ratio'] == pytest.approx(0.5)
+    assert (scores > 0.0).all()
+    model = KernelRidge(kernel='rbf', alpha=details['ridge'], gamma=1/details['rbf_scale'])
+    krr_pos = np.maximum(model.fit(x[queries], labels[queries]).predict(x), 0.0)
+    _, singular, right_t = randomized_svd(x, n_components=32, random_state=42)
+    active = singular > singular[0] * np.finfo(singular.dtype).eps * max(x.shape)
+    basis = right_t[active].astype(np.float64)
+    resid = x - (x @ basis.T) @ basis
+    resid_sq = np.einsum('ij,ij->i', resid, resid)
+    np.testing.assert_allclose(scores, krr_pos + details['lambda_'] * resid_sq, rtol=1e-9, atol=1e-10)
+
+
+def test_clustering_sensitivity_calibrates_holder_and_floors_zero_center_loss():
+    from budding_yeast_v2.utils.sampling.baseline.clustering_sensitivity import distribution
+    rng = np.random.default_rng(19)
+    x = rng.normal(size=(40, 12)).astype(np.float32)
+    truth = np.ones((40, 2, 4), dtype=np.float32)
+    preds = truth.copy()
+    preds[10:] += 0.5  # first 10 rows have 0 loss, rest have positive loss
+    def make_ctx(feat):
+        return SimpleNamespace(
+            seed=42, device='cpu', sketch_dim=12,
+            pool=SimpleNamespace(ids=np.arange(len(feat)), params=feat, initial=feat),
+            predictor=SimpleNamespace(
+                features=lambda pool, dim, latent: feat,
+                batches=lambda v: [(0, torch.from_numpy(preds[v.ids]))],
+                normalization=SimpleNamespace(targets=lambda y: torch.as_tensor(y, dtype=torch.float32)),
+                members=[],
+            ),
+            label_reader=lambda ids: {'data': truth[ids]},
+        )
+    p1, _, d1 = distribution(make_ctx(x), clusters=8)
+    p2, _, d2 = distribution(make_ctx(x * 64.0), clusters=8)
+    # Scaling embeddings by 64x (exact IEEE-754 power of 2) rescales holder by 1/4096 and preserves probabilities.
+    assert d2['holder'] == pytest.approx(d1['holder'] / (64.0 ** 2), rel=1e-5)
+    np.testing.assert_allclose(p1, p2, rtol=1e-5, atol=1e-7)
+    assert d1['loss_floor'] > 0.0 and (p1 > 0.0).all()
+
+
 def test_peaks_global_hidden_mean_and_switching_training_criterion():
     from budding_yeast_v2.utils.sampling.baseline.peaks import mean_hidden, candidate_scores
     from budding_yeast_v2.utils.training.losses import SafeRelativeL2Loss, MSEOnlyLoss
