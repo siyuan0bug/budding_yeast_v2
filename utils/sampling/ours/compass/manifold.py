@@ -69,6 +69,22 @@ class SubMode:
         frac = (pos - lo)[:, None]
         return (1.0 - frac) * self.knots[lo] + frac * self.knots[hi]
 
+    def representative(self):
+        """Return canonical physical value vector (respecting empirical boundary atoms such as exact KO=0)."""
+        if not self.is_fiber:
+            idx = int(np.argmax(self.atom_probs)) if len(self.atom_probs) else 0
+            return self.knots[idx].copy()
+        # If >= 15% of PC1 knots pile up at either endpoint, that endpoint is a discrete boundary atom (e.g. KO=0)
+        n_k = len(self.knots)
+        if n_k >= 5:
+            lo_mass = float(np.mean(np.all(np.abs(self.knots - self.knots[0]) <= 1e-6, axis=1)))
+            hi_mass = float(np.mean(np.all(np.abs(self.knots - self.knots[-1]) <= 1e-6, axis=1)))
+            if lo_mass >= 0.15 and lo_mass >= hi_mass:
+                return self.knots[0].copy()
+            if hi_mass >= 0.15:
+                return self.knots[-1].copy()
+        return self.knots[n_k // 2].copy()
+
     def project_u(self, values):
         """Map a physical block value vector back to approximate fiber coordinate u in [0, 1]."""
         if not self.is_fiber or self.proj_max <= self.proj_min + 1e-12:
@@ -436,11 +452,17 @@ class CompositionalManifold:
         used_blocks = [b for uid in existing_unit_ids for b in self.units[int(uid)].block_ids]
         return all(self.can_add_block(used_blocks, cb) for cb in cand.block_ids)
 
-    def sample_context_state(self, rng, *, balanced=True):
+    def sample_context_state(self, rng, *, balanced=True, ctx_probs_override=None):
         """Sample an ambient context index dict {ctx_col: idx} BEFORE choosing perturbation units (P(c)P(U|c))."""
+        ctx_probs_override = ctx_probs_override or {}
         state = {}
         for cv in self.context_vars:
-            p = cv.balanced_probs if balanced else cv.probs
+            if cv.col in ctx_probs_override:
+                p = np.asarray(ctx_probs_override[cv.col], dtype=np.float64)
+                p = np.maximum(p, 1e-8)
+                p /= p.sum()
+            else:
+                p = cv.balanced_probs if balanced else cv.probs
             state[cv.col] = int(rng.choice(len(cv.values), p=p))
         return state
 
@@ -615,7 +637,23 @@ class CompositionalManifold:
                 p[int(col)] = float(val)
         return p
 
-    def sample_prior_params(self, count, rng, *, order_probs=None, balanced_context=True):
+    def compose_units_canonical(self, unit_ids, *, context_overrides=None):
+        """Deterministic canonical composition using each unit's representative point (boundary-atom aware)."""
+        p = self.wt.copy()
+        for uid in unit_ids:
+            unit = self.units[int(uid)]
+            if unit.is_composite and len(unit.joint_knots) > 0:
+                p[list(unit.cols)] = unit.joint_knots[len(unit.joint_knots) // 2].copy()
+            else:
+                for sid in unit.submode_ids:
+                    sm = self.submodes[int(sid)]
+                    p[list(sm.cols)] = sm.representative()
+        if self.context_vars and context_overrides:
+            for col, val in context_overrides.items():
+                p[int(col)] = float(val)
+        return p
+
+    def sample_prior_params(self, count, rng, *, order_probs=None, balanced_context=True, ctx_probs_override=None):
         """Sample `count` on-manifold vectors via causal context-first motif factorization P(c) * P(U | c)."""
         count = int(count)
         out = np.empty((count, self.param_dim), dtype=np.float64)
@@ -627,7 +665,10 @@ class CompositionalManifold:
         probs = np.asarray([op[int(k)] for k in orders], dtype=np.float64)
         probs = probs / max(probs.sum(), 1e-12)
         for i in range(count):
-            ctx_idx = self.sample_context_state(rng, balanced=balanced_context) if self.context_vars else {}
+            ctx_idx = (
+                self.sample_context_state(rng, balanced=balanced_context, ctx_probs_override=ctx_probs_override)
+                if self.context_vars else {}
+            )
             ctx_ov = self.context_values_from_idx(ctx_idx) if ctx_idx else None
             eligible = [u.unit_id for u in self.units if u.count > 0 and self.unit_allows_context(u.unit_id, ctx_idx)]
             if not eligible:

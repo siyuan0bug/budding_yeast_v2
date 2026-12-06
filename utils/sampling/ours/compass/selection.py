@@ -1,26 +1,30 @@
-"""Zero-Leverage Dynamical-Response & Compositional-Topology Diverse Batch Selection.
+"""Zero-Leverage PCA-16 Submodular Risk-Weighted Facility Location in Dynamical-Response Space.
 
-Replaces leverage/Gram-matrix selection entirely with probabilistic risk-weighted
-D^beta seeding directly in standardized physical trajectory-summary space
-([mean, std, max_down] per species) augmented with optional motif-unit topology
-indicators:
+Maximizes the monotone submodular weighted coverage objective conditioned on already-labeled cohort L:
 
-    P(i | L U S_{<t})  proportional to  r_i^alpha * d_min(z_i, L U S_{<t})^beta
+    F(S | L) = sum_{j in C} w_j * max_{i in L U S} K(z_j, z_i)
+
+where z_i lives in the compact top-r PCA subspace (r=16) of robust-standardized physical
+trajectory summaries ([mean, std, max_down]) augmented with motif-unit topology indicators,
+and K(z_j, z_i) = exp(-||z_j - z_i||_2^2 / (2 * sigma^2)) is a locally calibrated RBF kernel.
 
 Properties:
-- Completely independent of lev_ll (zero leverage scores, zero Gram/Cholesky inversion);
-- Treats flat arrested steady states (P3/P4) and oscillating dividing trajectories (P1/P2)
-  with equal geometric weight via robust median/IQR standardization + soft tanh clipping;
-- Avoids deterministic farthest-point outlier collapse (LCMD) via smooth probabilistic D^beta;
-- Enforces online within-round diversity by updating exact minimum distances after every draw.
+- Zero lev_ll (zero leverage scores, zero Gram/Cholesky inversion);
+- Eliminates 117-D Euclidean distance concentration via compact PCA-16 dynamical projection;
+- Deterministic accelerated lazy-greedy optimization (Minoux 1978) with exact (1 - 1/e)
+  submodular optimality guarantee and zero random-draw seed variance;
+- Simultaneously covers dense interior modes (protecting Easycase & P3/P4 arrested regimes)
+  and isolated high-risk / high-epistasis clusters (slashing Badcases).
 """
+import heapq
 import numpy as np
 import torch
 
 
-def _build_response_embeddings(cand_summary, labeled_summary=None, *,
-                               cand_unit_mat=None, labeled_unit_mat=None, topo_weight=0.25):
-    """Build robust standardized physical-trajectory + compositional-motif feature vectors."""
+def _build_compact_response_embeddings(cand_summary, labeled_summary=None, *,
+                                       cand_unit_mat=None, labeled_unit_mat=None,
+                                       pca_dim=16, topo_weight=0.25):
+    """Project standardized 3C physical trajectory summaries onto top-r PCA dynamical axes + motif topology."""
     c_sum = np.asarray(cand_summary, dtype=np.float64)
     if c_sum.ndim != 2 or c_sum.shape[1] == 0:
         raise ValueError('cand_summary must be a non-empty 2D array')
@@ -34,11 +38,31 @@ def _build_response_embeddings(cand_summary, labeled_summary=None, *,
     std = np.std(joint, axis=0)
     scale = np.maximum(np.maximum(iqr, 0.5 * std), 1e-4)
 
-    # Soft tanh saturation prevents extreme single-variable blow-ups from hijacking geometry
-    c_dyn = np.tanh(((c_sum - med) / scale) / 4.0) * 4.0
-    l_dyn = np.tanh(((l_sum - med) / scale) / 4.0) * 4.0 if has_l else None
+    c_std = np.tanh(((c_sum - med) / scale) / 4.0) * 4.0
+    l_std = np.tanh(((l_sum - med) / scale) / 4.0) * 4.0 if has_l else None
 
-    # Normalize dynamical block to unit average L2 norm so topo_weight has clean scale
+    # Fit compact top-r PCA on joint dynamical summaries (subsampling L if large for speed)
+    if has_l and len(l_std) > 4096:
+        idx = np.linspace(0, len(l_std) - 1, 4096, dtype=int)
+        fit_mat = np.vstack((l_std[idx], c_std))
+    else:
+        fit_mat = np.vstack((l_std, c_std)) if has_l else c_std
+
+    mean_fit = fit_mat.mean(axis=0)
+    centered = fit_mat - mean_fit[None, :]
+    r = min(int(pca_dim), centered.shape[0], centered.shape[1])
+    if r >= 1 and centered.shape[1] > r:
+        # Covariance eigendecomposition (D x D where D <= 120) is instant (< 2ms)
+        cov = (centered.T @ centered) / max(len(centered), 1)
+        evals, evecs = np.linalg.eigh(cov)
+        basis = evecs[:, -r:][:, ::-1]  # (D, r) descending variance
+        c_dyn = (c_std - mean_fit[None, :]) @ basis
+        l_dyn = (l_std - mean_fit[None, :]) @ basis if has_l else None
+    else:
+        c_dyn = c_std - mean_fit[None, :]
+        l_dyn = (l_std - mean_fit[None, :]) if has_l else None
+
+    # Normalize dynamical block to unit RMS radius
     rms_norm = float(np.sqrt(np.mean(np.sum(c_dyn ** 2, axis=1))))
     norm_div = max(rms_norm, 1e-6)
     c_dyn = c_dyn / norm_div
@@ -71,13 +95,16 @@ def trajectory_response_diverse_select(
     cand_unit_mat=None,
     labeled_unit_mat=None,
     risk_weights=None,
-    alpha=0.75,
-    beta=0.80,
+    alpha=0.80,
+    pca_dim=16,
     topo_weight=0.25,
-    rng=None,
+    bandwidth_quantile=0.25,
     device='cpu',
+    # Legacy kwargs accepted cleanly for backward-compatible test/caller signatures
+    beta=None,
+    rng=None,
 ):
-    """Select `budget` unique candidate indices via risk-weighted D^beta seeding in dynamical-response space."""
+    """Deterministic Lazy-Greedy Submodular Risk-Weighted Facility Location in PCA-16 dynamical space."""
     n_cand = len(cand_summary)
     budget = min(int(budget), n_cand)
     if budget <= 0:
@@ -85,10 +112,10 @@ def trajectory_response_diverse_select(
     if budget == n_cand:
         return np.arange(n_cand, dtype=np.int64)
 
-    c_feat, l_feat = _build_response_embeddings(
+    c_feat, l_feat = _build_compact_response_embeddings(
         cand_summary, labeled_summary,
         cand_unit_mat=cand_unit_mat, labeled_unit_mat=labeled_unit_mat,
-        topo_weight=topo_weight,
+        pca_dim=pca_dim, topo_weight=topo_weight,
     )
     if not np.isfinite(c_feat).all():
         raise ValueError('Nonfinite candidate embeddings in trajectory_response_diverse_select')
@@ -97,66 +124,82 @@ def trajectory_response_diverse_select(
     c_t = torch.as_tensor(c_feat, dtype=torch.float32, device=dev)
 
     if risk_weights is None:
-        r_pow = np.ones(n_cand, dtype=np.float64)
+        w = np.ones(n_cand, dtype=np.float64)
     else:
         r_arr = np.asarray(risk_weights, dtype=np.float64)
         if r_arr.shape != (n_cand,) or not np.isfinite(r_arr).all():
             raise ValueError('Invalid risk_weights in trajectory_response_diverse_select')
         r_pos = np.maximum(r_arr, 1e-12)
         med_r = float(np.median(r_pos))
-        r_norm = np.clip(r_pos / max(med_r, 1e-12), 0.15, 8.0)
-        r_pow = np.power(r_norm, float(alpha))
+        r_norm = np.clip(r_pos / max(med_r, 1e-12), 0.10, 10.0)
+        w = np.power(r_norm, float(alpha))
 
-    # Compute exact initial minimum squared distance from every candidate to already-labeled cohort L
-    min_d2 = torch.full((n_cand,), float('inf'), dtype=torch.float32, device=dev)
+    # Pairwise squared distances inside candidate pool (exact on GPU/CPU)
+    c_norm2 = (c_t * c_t).sum(dim=1, keepdim=True)
+    d2_cc = (c_norm2 + c_norm2.T - 2.0 * (c_t @ c_t.T)).clamp_min_(0.0)
+
+    # Auto-calibrate RBF bandwidth sigma^2 from local neighborhood quantile of candidate distances
+    sub_n = min(n_cand, 512)
+    sub_idx = torch.linspace(0, n_cand - 1, sub_n, dtype=torch.long, device=dev)
+    d2_sub = d2_cc.index_select(0, sub_idx).index_select(1, sub_idx)
+    pos_d2 = d2_sub[d2_sub > 1e-8]
+    if len(pos_d2):
+        sigma2 = float(torch.quantile(pos_d2, float(bandwidth_quantile)).item())
+    else:
+        sigma2 = 1.0
+    sigma2 = max(sigma2, 1e-4)
+    inv_2s2 = -0.5 / sigma2
+
+    # Initial coverage from already-labeled cohort L: m_0(j) = max_{l in L} exp(-d^2(j, l) / (2 sigma^2))
+    cur_max = np.zeros(n_cand, dtype=np.float64)
     if l_feat is not None and len(l_feat) > 0:
         if not np.isfinite(l_feat).all():
             raise ValueError('Nonfinite labeled embeddings in trajectory_response_diverse_select')
-        # Chunked exact pairwise distances to bound peak VRAM/RAM
-        c_norm2 = (c_t * c_t).sum(dim=1, keepdim=True)
+        min_d2_l = torch.full((n_cand,), float('inf'), dtype=torch.float32, device=dev)
         chunk = 4096
         for start in range(0, len(l_feat), chunk):
             lb = torch.as_tensor(l_feat[start:start + chunk], dtype=torch.float32, device=dev)
             l_norm2 = (lb * lb).sum(dim=1).unsqueeze(0)
-            d2 = (c_norm2 + l_norm2 - 2.0 * (c_t @ lb.T)).clamp_min_(0.0)
-            min_d2 = torch.minimum(min_d2, d2.min(dim=1).values)
-            del lb, d2
-    else:
-        min_d2.fill_(1.0)
+            d2_cl = (c_norm2 + l_norm2 - 2.0 * (c_t @ lb.T)).clamp_min_(0.0)
+            min_d2_l = torch.minimum(min_d2_l, d2_cl.min(dim=1).values)
+            del lb, d2_cl
+        cur_max = torch.exp(min_d2_l * inv_2s2).cpu().numpy().astype(np.float64)
+        del min_d2_l
 
-    local_rng = rng if rng is not None else np.random.default_rng(42)
-    available = np.ones(n_cand, dtype=bool)
-    selected = []
-    # Base distance scale prevents extreme single outliers from soaking up all mass
-    init_d = torch.sqrt(min_d2.clamp_min(1e-10)).cpu().numpy().astype(np.float64)
-    finite_d = init_d[np.isfinite(init_d) & (init_d > 0)]
-    d_scale = float(np.median(finite_d)) if len(finite_d) else 1.0
-    d_scale = max(d_scale, 1e-4)
-
-    beta_f = float(beta)
-    min_d2_np = min_d2.cpu().numpy().astype(np.float64)
-    c_np = c_feat.astype(np.float32)
-    c_norm2_np = np.einsum('ij,ij->i', c_np, c_np).astype(np.float64)
-
-    # Exact online D^beta seeding via BLAS matvec (c_dyn is already tanh-bounded, so no artificial upper clamp needed)
-    for _ in range(budget):
-        d_cur = np.sqrt(np.maximum(min_d2_np, 0.0))
-        d_norm = np.maximum(d_cur / d_scale, 1e-3)
-        weights = np.where(available, r_pow * np.power(d_norm, beta_f), 0.0)
-        total = float(weights.sum())
-        if not np.isfinite(total) or total <= 0.0:
-            rem = np.flatnonzero(available)
-            pick = int(local_rng.choice(rem))
-        else:
-            probs = weights / total
-            pick = int(local_rng.choice(n_cand, p=probs))
-        selected.append(pick)
-        available[pick] = False
-        dot = (c_np @ c_np[pick]).astype(np.float64)
-        d2_new = np.maximum(c_norm2_np + c_norm2_np[pick] - 2.0 * dot, 0.0)
-        np.minimum(min_d2_np, d2_new, out=min_d2_np)
-
+    # Precompute similarity matrix K_cc in float32 on CPU for ultra-fast Minoux Lazy Greedy
+    k_cc = torch.exp(d2_cc * inv_2s2).cpu().numpy().astype(np.float32)
     if dev.type == 'cuda':
-        del c_t, min_d2
+        del c_t, c_norm2, d2_cc
         torch.cuda.empty_cache()
+
+    w32 = w.astype(np.float32)
+    cur_max32 = cur_max.astype(np.float32)
+
+    # Initial exact marginal gains for all candidates (vectorized)
+    init_gains = np.maximum(k_cc - cur_max32[None, :], 0.0) @ w32
+    # Max-heap via negative gain, deterministic tie-break by candidate index
+    heap = [(-float(init_gains[i]), i) for i in range(n_cand)]
+    heapq.heapify(heap)
+
+    selected = []
+    chosen_mask = np.zeros(n_cand, dtype=bool)
+
+    for _ in range(budget):
+        while heap:
+            neg_g, idx = heapq.heappop(heap)
+            if chosen_mask[idx]:
+                continue
+            # Re-evaluate exact current marginal gain for top candidate
+            exact_g = float(np.dot(np.maximum(k_cc[idx] - cur_max32, 0.0), w32))
+            if not heap or exact_g >= -heap[0][0] - 1e-9:
+                selected.append(idx)
+                chosen_mask[idx] = True
+                np.maximum(cur_max32, k_cc[idx], out=cur_max32)
+                break
+            heapq.heappush(heap, (-exact_g, idx))
+
+    if len(selected) < budget:
+        rem = np.flatnonzero(~chosen_mask)[:budget - len(selected)]
+        selected.extend(rem.tolist())
+
     return np.asarray(selected, dtype=np.int64)

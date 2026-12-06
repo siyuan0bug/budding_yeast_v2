@@ -93,6 +93,91 @@ def forward_latent_and_summary(predictor, view, sketch_dim=512, *, need_physical
 
 
 @torch.no_grad()
+def forward_latent_summary_and_epistasis(
+    predictor, view, *, cand_topos=None, cand_ctx_keys=None,
+    wt_preds=None, delta_preds=None, sketch_dim=512,
+):
+    """Single-pass forward extracting latent, summary, and exact 0-ODE compositional epistasis E_epi.
+
+    Computes E_epi(u_1..u_k; c) = RMS(F(u_1..u_k; c) - [F(WT; c) + sum_j (F(u_j; c) - F(WT; c))])
+    on the fly inside each batch with zero full-trajectory memory retention.
+    """
+    n = len(view.ids)
+    latent_out = np.empty((n, int(sketch_dim)), dtype=np.float32)
+    summary_out = None
+    epi_out = np.zeros(n, dtype=np.float64)
+    compute_epi = (
+        cand_topos is not None and cand_ctx_keys is not None
+        and wt_preds is not None and delta_preds is not None
+    )
+
+    def _accumulate_epi(start, pred_norm):
+        if not compute_epi:
+            return
+        pred_cpu = pred_norm.detach().cpu().float()
+        for j in range(len(pred_cpu)):
+            idx = start + j
+            uids = cand_topos[idx]
+            if len(uids) < 2:
+                continue
+            ck = cand_ctx_keys[idx]
+            y_wt = wt_preds.get(ck)
+            if y_wt is None:
+                continue
+            y_add = y_wt.clone()
+            ok = True
+            for uid in uids:
+                d_u = delta_preds.get((ck, int(uid)))
+                if d_u is None:
+                    ok = False
+                    break
+                y_add.add_(d_u)
+            if ok:
+                epi_out[idx] = float(torch.sqrt(torch.mean((pred_cpu[j] - y_add).square())).item())
+
+    use_single_pass = hasattr(predictor, 'batches_with_latent')
+    if use_single_pass:
+        try:
+            iterator = predictor.batches_with_latent(view)
+            first = next(iterator, None)
+        except (ValueError, AttributeError):
+            use_single_pass = False
+            first = None
+    else:
+        first = None
+
+    if use_single_pass and first is not None:
+        def _chain():
+            yield first
+            yield from iterator
+        for start, pred_norm, hidden in _chain():
+            end = start + len(pred_norm)
+            raw = hidden.transpose(1, 2).flatten(1)
+            key = (True, int(sketch_dim))
+            if key not in predictor.sketches:
+                predictor.sketches[key] = gaussian_projection(raw.shape[1], int(sketch_dim), predictor.sketch_seed)
+            latent_out[start:end] = (raw @ predictor.sketches[key]).numpy()
+            sm, _ = trajectory_summary_and_jumps(pred_norm)
+            if summary_out is None:
+                summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
+            summary_out[start:end] = sm
+            _accumulate_epi(start, pred_norm)
+    else:
+        latent_out = predictor.features(view, int(sketch_dim), latent=True)
+        for start, pred_norm in predictor.batches(view):
+            end = start + len(pred_norm)
+            sm, _ = trajectory_summary_and_jumps(pred_norm)
+            if summary_out is None:
+                summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
+            summary_out[start:end] = sm
+            _accumulate_epi(start, pred_norm)
+
+    if summary_out is None:
+        summary_out = np.empty((0, 0), dtype=np.float32)
+    return latent_out, summary_out, epi_out
+
+
+@torch.no_grad()
 def labeled_badcase_metrics(predictor, inputs, truth, sketch_dim=512):
     """Compute regime-symmetric labeled badcase severity + latent/summary features on queried training data."""
     n = len(inputs.ids)
