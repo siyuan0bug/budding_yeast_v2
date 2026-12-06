@@ -84,7 +84,7 @@ def expected_files(method):
     if method in ('power', 'topk'):
         files += ['model/member_1/model.ckpt', 'eval_ensemble/global_metrics_denorm.json',
                   'eval_ensemble/per_mutant_metrics.csv', 'eval_ensemble/per_synth_test_metrics.csv']
-    if method in ('ogas_round', 'oed_temporal', 'hggs_gf_mgs', 'breed', 'random_generate'):
+    if method in ('ogas_round', 'oed_temporal', 'hggs_gf_mgs', 'breed', 'random_generate', 'ours_compass'):
         files += ['data/ode_attempts.jsonl', 'data/acquisition.jsonl']
     if method == 'hggs_gf_mgs':
         files.append('data/hggs_round_gf.json')

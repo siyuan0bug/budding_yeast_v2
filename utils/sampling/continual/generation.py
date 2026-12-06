@@ -36,9 +36,10 @@ from ..generation.domain import FrozenBuddingDomain, feature_inputs, project_leg
 from ..generation.policies import GenerationPolicy
 from ..generation.runner import _acquire, _commit, _view, worker_lifecycle
 from ..generation.storage import GeneratedTrainingStore
+from ..ours.compass import CompassConfig, CompassController
 from .continuous_domain import ContinuousBuddingDomain
 
-GENERATORS = {'hggs_gf_mgs', 'hggs_mgs', 'ogas_round', 'oed_temporal', 'breed', 'random_generate'}
+GENERATORS = {'hggs_gf_mgs', 'hggs_mgs', 'ogas_round', 'oed_temporal', 'breed', 'random_generate', 'ours_compass'}
 SIM_CHUNK_SIZE = 128
 
 
@@ -131,6 +132,7 @@ class ContinuousPolicy:
         self.breed = name == 'breed'
         self.hggs = name in ('hggs_gf_mgs', 'hggs_mgs')
         self.oed = name == 'oed_temporal'
+        self.compass = name == 'ours_compass'
         self.reference_flags = [True] * len(initial.ids)
         self.observed = len(initial.ids)
         self.prepared_target = None
@@ -148,6 +150,8 @@ class ContinuousPolicy:
         elif self.oed:
             self.controller = BayesianOED(u_init, self.seed, self.oed_config)
             self.controller.observe(u_init, temporal_informativeness(truth, channel_scale=self.channel_scale, config=self.oed_config))
+        elif self.compass:
+            self.controller = CompassController(initial.params, self.seed, CompassConfig(), device)
         elif name != 'random_generate':
             raise ValueError(f'Unsupported continuous generation method: {name}')
 
@@ -192,6 +196,9 @@ class ContinuousPolicy:
             residual = self._per_sample_losses(inputs, truth, predictor)
             u_all = self.domain.encode(inputs.params, rng=self.rng)
             self.controller.refresh(u_all, residual)
+        elif self.compass:
+            round_budget = max(1, int(target) - len(inputs.ids)) if target is not None else max(1, len(inputs.ids))
+            self.controller.plan_round(inputs, truth, predictor, self.domain, round_budget)
         self.proposals_this_round = 0
         self.prepared_target = target
         self.observed = len(inputs.ids)
@@ -302,6 +309,8 @@ class ContinuousPolicy:
                 rule='HGGS MGS Eq5 pool-free continuous synthesis',
                 continuous_pool_free=True,
             )
+        if self.compass:
+            return self.controller.pop_chunk(count, self.domain)
         if self.name == 'random_generate':
             chosen, chosen_sigs, _ = self.domain.sample_prior_candidates(count, rng=self.rng, tag='random')
             return chosen, chosen_sigs, dict(rule='pool-free prior random reference', continuous_pool_free=True)
@@ -480,8 +489,8 @@ class GeneratedRounds:
         self.oed_search_size = int(oed_search_size)
         self.bank_size = 512
         self.sim_chunk_size = SIM_CHUNK_SIZE
-        if method == 'breed' and generation_mode != 'continuous':
-            raise ValueError('breed requires generation_mode="continuous"')
+        if method in ('breed', 'ours_compass') and generation_mode != 'continuous':
+            raise ValueError(f'{method} requires generation_mode="continuous"')
         path = directory / '_state/generation.json'
         state = json.loads(path.read_text()) if path.exists() else {}
         self.gf = gf
@@ -545,6 +554,11 @@ class GeneratedRounds:
             costs.update(
                 breed_cycles=self.policy.controller.cycles,
                 guided_successes=self.policy.reference_flags.count(False),
+            )
+        elif getattr(self.policy, 'compass', False):
+            costs.update(
+                compass_cycles=self.policy.controller.cycles,
+                manifold=self.policy.controller.manifold.summary(),
             )
         return costs
 
@@ -614,4 +628,6 @@ class GeneratedRounds:
                 guided_fraction=guided / (target - previous),
                 sigma=float(self.policy.controller.config.sigma),
             )
+        elif getattr(self.policy, 'compass', False):
+            details.update(self.policy.controller.last_diagnostics)
         return np.arange(previous, target), np.ones(target - previous), details
