@@ -1,13 +1,14 @@
-"""COMPASS: Compositional Manifold Discovery & Physics-Guided Bifurcation Synthesis."""
+"""COMPASS v3: Causal Compositional Motif Manifold Discovery & Dual Bifurcation Active Synthesis."""
 from .controller import CompassConfig, CompassController
-from .manifold import CompositionalManifold, ContextVariable, SubMode
-from .volume import conditioned_risk_volume_select
+from .manifold import CompositionalManifold, ContextVariable, MotifUnit, SubMode
+from .selection import trajectory_response_diverse_select
 
 __all__ = [
     'CompassConfig',
     'CompassController',
     'CompositionalManifold',
     'ContextVariable',
+    'MotifUnit',
     'SubMode',
-    'conditioned_risk_volume_select',
+    'trajectory_response_diverse_select',
 ]

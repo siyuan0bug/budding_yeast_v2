@@ -1,4 +1,4 @@
-"""Single-model (M=1) physics, discontinuity-jump, and latent-surrogate risk scoring.
+"""Single-model (M=1) Trajectory-Relative Safe Physics Residual (RelPRE) & Surrogate Risk Scoring.
 
 Strictly zero unseen candidate labels and zero domain-specific species hardcoding.
 """
@@ -27,9 +27,7 @@ def trajectory_summary_and_jumps(norm_pred):
     std_c = norm_pred.std(dim=-1, unbiased=False)
     diff = norm_pred[:, :, :-1] - norm_pred[:, :, 1:]  # positive on downward reset/drop
     max_down = diff.clamp_min(0.0).amax(dim=-1)
-    # Count distinct large downward discontinuities across all channels (generic reset detector)
     sharp = (diff > 0.75).float()
-    # Collapse adjacent time steps of the same jump via local onset: sharp[t] & ~sharp[t-1]
     onset = sharp.clone()
     onset[:, :, 1:] = sharp[:, :, 1:] * (1.0 - sharp[:, :, :-1])
     jump_proxy = onset.sum(dim=(1, 2)) / max(float(norm_pred.shape[1]), 1.0)
@@ -45,7 +43,6 @@ def forward_latent_and_summary(predictor, view, sketch_dim=512, *, need_physical
     summary_out = None
     jump_out = np.empty(n, dtype=np.float64)
     phys_chunks = [] if need_physical else None
-    norm_preds = None
 
     use_single_pass = hasattr(predictor, 'batches_with_latent')
     if use_single_pass:
@@ -97,11 +94,10 @@ def forward_latent_and_summary(predictor, view, sketch_dim=512, *, need_physical
 
 @torch.no_grad()
 def labeled_badcase_metrics(predictor, inputs, truth, sketch_dim=512):
-    """Compute composite labeled badcase severity + latent/summary features on queried training data."""
+    """Compute regime-symmetric labeled badcase severity + latent/summary features on queried training data."""
     n = len(inputs.ids)
     criterion = resolve_criterion(predictor)
     e_rel = np.empty(n, dtype=np.float64)
-    e_jump = np.empty(n, dtype=np.float64)
     e_mae = np.empty(n, dtype=np.float64)
     latent_out = np.empty((n, int(sketch_dim)), dtype=np.float32)
     summary_out = None
@@ -137,9 +133,6 @@ def labeled_badcase_metrics(predictor, inputs, truth, sketch_dim=512):
                 e_rel[start:end] = criterion.per_sample(pred_norm, target_norm).cpu().numpy()
             else:
                 e_rel[start:end] = torch.linalg.vector_norm((pred_norm - target_norm).flatten(1), dim=1).cpu().numpy()
-            diff_p = pred_norm[:, :, 1:] - pred_norm[:, :, :-1]
-            diff_t = target_norm[:, :, 1:] - target_norm[:, :, :-1]
-            e_jump[start:end] = (diff_p - diff_t).abs().amax(dim=-1).mean(dim=1).cpu().numpy()
             e_mae[start:end] = (pred_norm - target_norm).abs().mean(dim=(1, 2)).cpu().numpy()
     else:
         latent_out = predictor.features(inputs, int(sketch_dim), latent=True)
@@ -154,9 +147,6 @@ def labeled_badcase_metrics(predictor, inputs, truth, sketch_dim=512):
                 e_rel[start:end] = criterion.per_sample(pred_norm, target_norm).cpu().numpy()
             else:
                 e_rel[start:end] = torch.linalg.vector_norm((pred_norm - target_norm).flatten(1), dim=1).cpu().numpy()
-            diff_p = pred_norm[:, :, 1:] - pred_norm[:, :, :-1]
-            diff_t = target_norm[:, :, 1:] - target_norm[:, :, :-1]
-            e_jump[start:end] = (diff_p - diff_t).abs().amax(dim=-1).mean(dim=1).cpu().numpy()
             e_mae[start:end] = (pred_norm - target_norm).abs().mean(dim=(1, 2)).cpu().numpy()
 
     def _med_norm(arr):
@@ -164,14 +154,11 @@ def labeled_badcase_metrics(predictor, inputs, truth, sketch_dim=512):
         m = float(np.median(pos)) if len(pos) else 1.0
         return arr / max(m, 1e-8)
 
-    # Regime-symmetric badcase severity: avoids biasing attribution toward dividing
-    # regimes (large e_jump) at the expense of arrested regimes (zero jumps).
     severity = _med_norm(e_rel) + 0.3 * _med_norm(e_mae)
     severity = np.maximum(np.nan_to_num(severity, nan=1.0, posinf=10.0, neginf=0.1), 1e-4)
     return dict(
         severity=severity,
         e_rel=e_rel,
-        e_jump=e_jump,
         e_mae=e_mae,
         latent=latent_out,
         summary=summary_out if summary_out is not None else np.empty((0, 0), dtype=np.float32),
@@ -179,8 +166,8 @@ def labeled_badcase_metrics(predictor, inputs, truth, sketch_dim=512):
 
 
 @torch.no_grad()
-def _gpu_ode_abs_residual(y_phys, params, device, horizon=210.0):
-    """Vectorized 39D budding-yeast ODE central-difference residual on GPU/CPU in float64."""
+def _gpu_ode_residual_and_deriv(y_phys, params, device, horizon=210.0):
+    """Vectorized 39D budding-yeast ODE central-difference residual & derivative on GPU/CPU in float64."""
     dev = torch.device(device if (str(device).startswith('cuda') and torch.cuda.is_available()) else 'cpu')
     y = torch.as_tensor(np.array(y_phys, dtype=np.float64, copy=True), device=dev)
     p = torch.as_tensor(np.array(params, dtype=np.float64, copy=True), device=dev)
@@ -194,7 +181,6 @@ def _gpu_ode_abs_residual(y_phys, params, device, horizon=210.0):
             break
         safe = continuous_mask(y[sparse], window)
         mask[sparse] = safe[:, :-2] & safe[:, 1:-1] & safe[:, 2:]
-    # Fallback for pathological noisy synthetic trajectories with zero event-free stencils
     empty = ~mask.any(1)
     if empty.any():
         mask[empty] = True
@@ -202,22 +188,25 @@ def _gpu_ode_abs_residual(y_phys, params, device, horizon=210.0):
     time = torch.linspace(dt, float(horizon) - dt, y.shape[-1] - 2, dtype=torch.float64, device=dev)
     pred_rhs = canonical_budding_rhs(y[:, :, 1:-1].transpose(1, 2), p, time).transpose(1, 2)
     abs_err = (deriv - pred_rhs).abs()
-    finite = torch.isfinite(abs_err).all(1)
+    finite = torch.isfinite(abs_err).all(1) & torch.isfinite(deriv).all(1)
     mask = mask & finite
     still_empty = ~mask.any(1)
     if still_empty.any():
         abs_err = torch.nan_to_num(abs_err, nan=0.0, posinf=1e3, neginf=0.0)
+        deriv = torch.nan_to_num(deriv, nan=0.0, posinf=1e3, neginf=-1e3)
         mask[still_empty] = True
-    return abs_err, mask
+    return abs_err, deriv, mask
 
 
 @torch.no_grad()
 def calibrate_and_score_physics(predictor, train_inputs, cand_view, *,
-                                seed=42, max_cal=512, floor=1e-3, batch_size=256):
-    """CP-PRE per-channel calibration RMS modulation accelerated on predictor.device.
+                                seed=42, max_cal=512, floor=1e-3, safety_scale=0.5):
+    """Trajectory-Relative Safe Physics Residual (RelPRE) accelerated on predictor.device.
 
-    Returns (cand_scores, train_cal_scores_or_none, channel_scale, active_bool).
-    Gracefully returns uniform ones if the dynamical system is not 39D/141P budding ODE.
+    Normalizes each trajectory's per-channel ODE residual by its own derivative energy
+    plus a calibrated safety floor:
+        RelPRE_i = mean_v [ RMS_t(err_{i,v}) / sqrt(mean_t(deriv_{i,v}^2) + (safety_scale * s_v)^2) ]
+    Eliminates global CP-PRE's 2x bias against flat arrested trajectories (dy/dt ~ 0).
     """
     n_cand = len(cand_view.ids)
     if cand_view.params.shape[1] != 141 or cand_view.initial.shape[1] != 39:
@@ -235,24 +224,27 @@ def calibrate_and_score_physics(predictor, train_inputs, cand_view, *,
     total_stencils = 0
     for start, pred_phys in predictor.batches(cal_view, physical=True):
         end = start + len(pred_phys)
-        abs_err, mask = _gpu_ode_abs_residual(pred_phys.numpy(), cal_view.params[start:end], device)
+        abs_err, _, mask = _gpu_ode_residual_and_deriv(pred_phys.numpy(), cal_view.params[start:end], device)
         valid_sq = torch.where(mask[:, None, :], abs_err.square(), 0.0)
         sum_sq += valid_sq.sum(dim=(0, 2)).cpu().numpy()
         total_stencils += int(mask.sum().item())
     channel_scale = np.maximum(np.sqrt(sum_sq / max(total_stencils, 1)), float(floor))
     dev = torch.device(device if (str(device).startswith('cuda') and torch.cuda.is_available()) else 'cpu')
-    scale_t = torch.as_tensor(channel_scale, dtype=torch.float64, device=dev)[None, :, None]
+    floor_sq = torch.as_tensor((float(safety_scale) * channel_scale) ** 2, dtype=torch.float64, device=dev)[None, :]
 
     scores = np.empty(n_cand, dtype=np.float64)
     for start, pred_phys in predictor.batches(cand_view, physical=True):
         end = start + len(pred_phys)
-        abs_err, mask = _gpu_ode_abs_residual(pred_phys.numpy(), cand_view.params[start:end], device)
-        scaled = (abs_err / scale_t).mean(dim=1)
-        vals = torch.where(mask, scaled, 0.0).sum(dim=1) / mask.sum(dim=1).clamp_min(1)
-        scores[start:end] = vals.cpu().numpy()
+        abs_err, deriv, mask = _gpu_ode_residual_and_deriv(pred_phys.numpy(), cand_view.params[start:end], device)
+        m3 = mask[:, None, :]
+        denom_t = mask.sum(dim=1, keepdim=True).clamp_min(1).to(torch.float64)
+        err_rms = torch.sqrt(torch.where(m3, abs_err.square(), 0.0).sum(dim=2) / denom_t)
+        deriv_ms = torch.where(m3, deriv.square(), 0.0).sum(dim=2) / denom_t
+        rel_ch = err_rms / torch.sqrt(deriv_ms + floor_sq)
+        scores[start:end] = rel_ch.mean(dim=1).cpu().numpy()
 
     if dev.type == 'cuda':
-        del scale_t
+        del floor_sq
         torch.cuda.empty_cache()
 
     scores = np.maximum(np.nan_to_num(scores, nan=1.0, posinf=10.0, neginf=1e-4), 1e-6)
