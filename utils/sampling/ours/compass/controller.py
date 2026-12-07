@@ -1,15 +1,19 @@
-"""COMPASS v5 Track 2 Controller: Decoupled-Role Stratified PCA-16 Facility Location & 0-ODE Triangle Epistasis.
+"""COMPASS v6 Track 2 Controller: Prevalence-Faithful Dual-Space Stratified FL & Degree-Capped 0-ODE Triangle Epistasis.
 
 Zero candidate pool, zero ensemble (M=1), zero domain/species/context hardcoding.
 
 Key mechanisms:
 1. Zero-prior Causal Compositional Motif Manifold (ambient context decoupling + lift>=3.0 composite motifs
    recovering true compositional order + statistical conditional context support P(c, U) = P(c)P(U|c));
-2. Three Decoupled Roles (45% Unweighted Backbone + 25% 0-ODE Epistasis/Cliff Surgery + 30% Stratified
-   Residual Coverage) eliminating global Stage-1 hard truncation of moderate/interior regimes;
-3. Per-(order, context) stratified median normalization of ALL risk signals (Ridge, E_epi, RelPRE) combined
-   with post-selection quota-protected deterministic PCA-16 Submodular Facility Location;
-4. 0-ODE Triangle Epistasis Clique k=3 expansion using the full symmetric 2-way epistasis matrix E2[i,j;c].
+2. Three Decoupled Roles (50% Unweighted Dual-Space Backbone + 25% 0-ODE Epistasis/Cliff Surgery + 25%
+   Stratified Residual Coverage) with prevalence-faithful empirical anchoring preventing rare-unit inversion;
+3. Dual-Space Submodular Facility Location combining PCA-16 dynamical trajectory summaries, compositional
+   motif-unit topology, and standardized active parameter geometry (eliminating early-round blind-spot collapse
+   and directly reducing local k-NN parameter gaps);
+4. Prevalence-tempered, novelty-damped, per-unit degree-capped 0-ODE 2-way pair & 3-edge C3 triangle clique
+   mining preventing hub monopoly across rounds;
+5. Per-(order, context) stratified median normalization of ALL risk signals (Ridge, E_epi, RelPRE) with
+   post-selection quota protection and deterministic proportional prefix interleaving.
 """
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -30,17 +34,18 @@ from .selection import _allocate_strata_quotas, stratified_trajectory_diverse_se
 
 @dataclass(frozen=True)
 class CompassConfig:
-    """Hyperparameters for COMPASS v5 (zero-pool, zero-prior, zero-leakage)."""
-    # Role 1 (45%): Unweighted Manifold Backbone
-    pure_anchor_fraction: float = 0.20       # Pure causal-motif prior anchors
-    spread_anchor_fraction: float = 0.25     # Unweighted stratified PCA-16 Facility Location spread anchors
+    """Hyperparameters for COMPASS v6 (zero-pool, zero-prior, zero-leakage)."""
+    # Role 1 (50%): Unweighted Dual-Space Manifold Backbone
+    pure_anchor_fraction: float = 0.24       # Pure causal-motif prior anchors (protects interior/easy regimes)
+    spread_anchor_fraction: float = 0.26     # Unweighted dual-space stratified PCA-16+Param Facility Location
     # Role 2 (25%): Targeted 0-ODE Epistasis & Bifurcation Surgery
-    epistasis_fraction: float = 0.25         # Dedicated budget for E1 (k=2) + E2 (triangle k=3) + C (cliffs)
-    epi_pair_bank: int = 1800                # Stream E1: dosage-varied top-epistasis k=2 pairs
-    epi_triple_bank: int = 3800              # Stream E2: 0-ODE Triangle Epistasis Clique k=3 rescues
-    top_triangle_cliques: int = 1200         # Exact 0-ODE top-C3 3-edge epistatic cliques seeded into Stream E2
+    epistasis_fraction: float = 0.25         # Dedicated budget for E1 (k=2) + E2 (degree-capped C3 k=3) + C (cliffs)
+    epi_pair_bank: int = 1800                # Stream E1: degree-capped top-epistasis k=2 pairs (2x det + varied)
+    epi_triple_bank: int = 3800              # Stream E2: degree-capped 0-ODE C3 triangle cliques + exploratory rescues
+    top_epistasis_pairs: int = 240           # Top 0-ODE degree-capped 2-way epistasis pairs seeded into E1, E2, C2
+    top_triangle_cliques: int = 1200         # Top 0-ODE degree-capped C3 3-edge epistatic cliques seeded into E2
+    hub_cap_multiplier: float = 2.2          # Prevalence-proportional unit cap (<= 2.2x empirical P0 prior share)
     epi_finalist_pool_size: int = 2500       # Stratum-stratified Stage-2 finalists in Role 2
-    top_epistasis_pairs: int = 200           # Top 0-ODE 2-way epistasis pairs seeded into E1, E2, C2
     cliff_fiber_count: int = 160             # Stream C1: 0-ODE 1D continuous dosage fiber bifurcation sweeps
     cliff_sweep_points: int = 9              # Points per 1D fiber sweep
     cliff_bracket_delta: float = 0.035       # Left/right straddle half-width around continuous cliff
@@ -49,17 +54,18 @@ class CompassConfig:
     epi_ridge_weight: float = 0.35           # Role 2 weight on stratified Ridge log-severity
     epi_epistasis_weight: float = 0.45       # Role 2 weight on stratified 0-ODE E_epi
     epi_physics_weight: float = 0.20         # Role 2 weight on stratified RelPRE
-    epi_risk_alpha: float = 0.80             # Sharp risk exponent in dedicated Role 2 Epistasis/Cliff Surgery
-    # Role 3 (30% = remainder): Stratified Residual-Guided Coverage (ZERO Stage-1 truncation)
-    recomb_bank: int = 2000                  # Stream A: adaptive-context badcase motif-unit recombination
-    order_explore_bank: int = 1500           # Stream B: tempered-order + fiber-aware k=1 exploration
+    epi_risk_alpha: float = 0.70             # Surgical risk exponent in degree-capped Role 2 Facility Location
+    # Role 3 (25% = remainder): Stratified Residual-Guided Coverage (ZERO Stage-1 truncation)
+    recomb_bank: int = 2000                  # Stream A: prevalence-faithful adaptive-context badcase recombination
+    order_explore_bank: int = 1500           # Stream B: prevalence-faithful tempered-order + fiber-aware k=1
     residual_ridge_weight: float = 0.65      # Role 3 weight on stratified Ridge log-severity
     residual_epistasis_weight: float = 0.15  # Role 3 weight on stratified 0-ODE E_epi
     residual_physics_weight: float = 0.20    # Role 3 weight on stratified RelPRE
     residual_risk_alpha: float = 0.45        # Gentle risk exponent in Role 3 stratified Facility Location
-    # Shared Geometry & Manifold Discovery Parameters
+    # Shared Dual-Space Geometry & Manifold Discovery Parameters
     pca_dim: int = 16                        # Compact PCA dynamical-response dimension
     topo_weight: float = 0.25                # Compositional motif-topology weight in Facility Location kernel
+    param_weight: float = 0.35               # Active parameter / fiber-dosage geometry weight in Facility Location
     sketch_dim: int = 512                    # Latent sketch dimension inside supervised Ridge error predictor
     coact_threshold: float = 0.70            # Co-activation implication threshold for coupled block discovery
     context_mode_threshold: float = 0.75     # Low mode-dominance threshold for automatic ambient context decoupling
@@ -127,6 +133,31 @@ def _stratified_median_norm(values, orders, ctx_keys, *, lo=0.25, hi=4.0, min_bu
     return out
 
 
+def _greedy_degree_capped_select(sorted_items, quota, max_deg_map, units_getter):
+    """Select up to `quota` items in descending score order while enforcing per-unit prevalence-scaled caps."""
+    quota = int(quota)
+    if quota <= 0 or not sorted_items:
+        return []
+    is_dict = isinstance(max_deg_map, dict)
+    default_cap = max(1, int(max_deg_map)) if not is_dict else 4
+    deg = Counter()
+    picked = []
+    skipped = []
+    for item in sorted_items:
+        if len(picked) >= quota:
+            break
+        us = units_getter(item)
+        if all(deg[u] < (max_deg_map.get(u, default_cap) if is_dict else default_cap) for u in us):
+            picked.append(item)
+            for u in us:
+                deg[u] += 1
+        else:
+            skipped.append(item)
+    if len(picked) < quota and skipped:
+        picked.extend(skipped[:quota - len(picked)])
+    return picked
+
+
 def _interleave_lists(named_lists):
     """Deterministically interleave multiple ordered lists proportionally by (taken + 0.5) / total."""
     active = [(name, lst) for name, lst in named_lists if len(lst) > 0]
@@ -149,7 +180,7 @@ def _interleave_lists(named_lists):
 
 
 class CompassController:
-    """Pool-free Track 2 active query synthesizer via Decoupled-Role Stratified FL & 0-ODE Triangle Epistasis."""
+    """Pool-free Track 2 active query synthesizer via Prevalence-Faithful Dual-Space FL & Degree-Capped 0-ODE Cliques."""
 
     def __init__(self, initial_params, seed=42, config=None, device='cpu'):
         self.seed = int(seed)
@@ -163,9 +194,20 @@ class CompassController:
             motif_lift_threshold=self.config.motif_lift_threshold,
             min_motif_count=self.config.min_motif_count,
         )
+        self.active_param_cols = (
+            np.asarray(self.manifold.active_cols, dtype=int)
+            if len(self.manifold.active_cols) > 0
+            else np.arange(self.manifold.param_dim, dtype=int)
+        )
         self.cycles = 0
         self.planned = []             # List of (Candidate, signature, stream_tag)
         self.last_diagnostics = {}
+
+    def _active_params(self, params_mat):
+        arr = np.asarray(params_mat, dtype=np.float64)
+        if arr.ndim != 2 or len(arr) == 0:
+            return np.empty((0, len(self.active_param_cols)), dtype=np.float64)
+        return arr[:, self.active_param_cols]
 
     def _ctx_key_from_map(self, ctx_idx_map):
         if not self.manifold.context_vars or not ctx_idx_map:
@@ -180,6 +222,31 @@ class CompassController:
 
     def _ctx_map_from_key(self, ck):
         return {cv.col: int(ck[i]) for i, cv in enumerate(self.manifold.context_vars)}
+
+    def _unit_cap_map(self, quota, k_order, mult=None):
+        """Prevalence-proportional per-unit cap: rare units cannot exceed mult * P0 prior share."""
+        m = self.manifold
+        mul = float(self.config.hub_cap_multiplier if mult is None else mult)
+        p0_p = np.maximum(m.unit_prior, 1e-4)
+        p0_p = p0_p / max(float(p0_p.sum()), 1e-12)
+        return {
+            u.unit_id: max(3, int(round(float(quota) * float(k_order) * min(mul * float(p0_p[u.unit_id]), 0.14))))
+            for u in m.units
+        }
+
+    def _prevalence_density_factor(self, topos_list, exponent):
+        """Empirical manifold prevalence weight per candidate countering Facility Location's rare-mode bias."""
+        if not len(topos_list) or float(exponent) <= 0.0:
+            return np.ones(len(topos_list), dtype=np.float64)
+        p0_p = np.maximum(self.manifold.unit_prior, 1e-4)
+        p0_p = p0_p / max(float(p0_p.mean()), 1e-12)
+        out = np.ones(len(topos_list), dtype=np.float64)
+        exp_f = float(exponent)
+        for i, uids in enumerate(topos_list):
+            if uids:
+                g_mean = float(np.exp(np.mean(np.log(p0_p[list(uids)]))))
+                out[i] = float(np.clip(g_mean ** exp_f, 0.35, 2.50))
+        return out
 
     def _context_key_weight(self, ck, ctx_probs):
         if not self.manifold.context_vars or not ck:
@@ -202,9 +269,9 @@ class CompassController:
         t45_raw = {k: v ** 0.45 for k, v in emp.items()}
         s_t45 = sum(t45_raw.values())
         t45 = {k: v / max(s_t45, 1e-12) for k, v in t45_raw.items()}
-        backbone = {k: 0.50 * emp[k] + 0.50 * t45[k] for k in emp}
+        backbone = {k: 0.55 * emp[k] + 0.45 * t45[k] for k in emp}
 
-        epi_raw = {k: (0.12 * (v ** 0.50) if k == 1 else (v ** 0.50)) for k, v in emp.items()}
+        epi_raw = {k: (0.12 * (v ** 0.45) if k == 1 else (v ** 0.45)) for k, v in emp.items()}
         s_epi = sum(epi_raw.values())
         epi_w = {k: v / max(s_epi, 1e-12) for k, v in epi_raw.items()}
 
@@ -243,16 +310,16 @@ class CompassController:
                 err_v = (float(severity[mk].sum()) + 20.0 * global_mean) / (cnt + 20.0)
                 cur_f = (cnt + 1.0) / (n_rows + 1.0)
                 cov_r = float(np.clip(cur_f / max(float(cv.probs[idx_v]), 1e-4), 0.35, 3.0))
-                # p0^0.35 * err^0.55 / cov^0.50 lifts high-error & under-covered contexts steadily across rounds
-                w[idx_v] = (max(float(cv.probs[idx_v]), 1e-4) ** 0.35) * (err_v ** 0.55) / np.sqrt(cov_r)
+                # p0^0.30 * err^0.60 / cov^0.40 holds higher-error secondary contexts steadily across all rounds
+                w[idx_v] = (max(float(cv.probs[idx_v]), 1e-4) ** 0.30) * (err_v ** 0.60) / (cov_r ** 0.40)
             cap_lim = np.maximum(cv.probs * 2.5, 0.055)
             cap = _waterfill_cap_probs(w, cap_lim)
             ctx_probs[cv.col] = cap
             diag_ctx[int(cv.col)] = [round(float(x), 3) for x in cap]
         return ctx_probs, diag_ctx
 
-    def _compute_unit_attributions(self, z_u, unit_topos, severity):
-        """Coverage-balanced Empirical-Bayes attribution directly over atomic MotifUnits."""
+    def _compute_unit_attributions(self, z_u, unit_topos, ctx_maps, severity):
+        """Prevalence-faithful Empirical-Bayes attribution + exact-topology & pair coverage counters."""
         m = self.manifold
         global_mean = float(np.mean(severity)) if len(severity) else 1.0
         n_rows = float(max(len(z_u), 1))
@@ -264,18 +331,34 @@ class CompassController:
         valid_mask = np.array([u.count > 0 for u in m.units], dtype=np.float64)
         cur_freq = (n_u + 1.0) / (n_rows + 1.0)
         p0_freq = np.maximum(m.unit_freq, 1e-4)
+        p0_prior = np.maximum(m.unit_prior, 1e-4)
         cov_ratio = np.clip(cur_freq / p0_freq, 0.25, 4.0)
-        u_main = (u_raw / np.sqrt(cov_ratio)) * valid_mask
+
+        # Prevalence-faithful balancing: anchors to P0 prevalence while strongly pulling back over-sampled hubs
+        u_main = (u_raw * np.power(p0_prior, 0.55) / np.power(cov_ratio, 0.85)) * valid_mask
 
         pair_n = z_u.T @ z_u
         pair_sum = (z_u * severity[:, None]).T @ z_u
         k2 = float(self.config.shrinkage_pair)
         prior_pair = 0.5 * (u_raw[:, None] + u_raw[None, :])
         e_pair = (pair_sum + k2 * prior_pair) / (pair_n + k2)
-        pair_cov = np.sqrt(np.sqrt(cov_ratio[:, None] * cov_ratio[None, :]))
-        pair_score = (e_pair / np.sqrt(1.0 + pair_n / 5.0) / pair_cov) * np.outer(valid_mask, valid_mask)
+        pair_prior = np.sqrt(np.outer(p0_prior, p0_prior))
+        pair_cov = np.power(np.outer(cov_ratio, cov_ratio), 0.45)
+        pair_score = (e_pair * pair_prior / np.sqrt(1.0 + pair_n / 15.0) / pair_cov) * np.outer(valid_mask, valid_mask)
         np.fill_diagonal(pair_score, 0.0)
-        return u_main, pair_score, cov_ratio, Counter(unit_topos)
+
+        exact_counts = Counter()
+        pair_counts = Counter()
+        for i, uids in enumerate(unit_topos):
+            ck_i = self._ctx_key_from_map(m.context_idx_from_values(ctx_maps[i])) if (m.context_vars and ctx_maps[i]) else ()
+            exact_counts[(uids, ck_i)] += 1
+            lu = len(uids)
+            for a in range(lu):
+                ua = uids[a]
+                for b in range(a + 1, lu):
+                    ub = uids[b]
+                    pair_counts[(ua, ub, ck_i)] += 1
+        return u_main, u_raw, pair_score, cov_ratio, exact_counts, pair_counts, Counter(unit_topos)
 
     def _build_single_unit_table(self, predictor, domain):
         """Step A (0-ODE, ~0.05s): Precompute F(WT; c) and delta_F(u; c) = F(u; c) - F(WT; c) for all units & contexts."""
@@ -317,8 +400,10 @@ class CompassController:
                 delta_preds[(ck, uid)] = preds[idx] - wt_preds[ck]
         return ctx_keys, wt_preds, delta_preds
 
-    def _scan_exhaustive_2way_epistasis(self, ctx_keys, wt_preds, delta_preds, ctx_probs, predictor, domain):
-        """Step B (0-ODE, ~0.4s): Exhaustive 2-way epistasis matrix E2[i,j;c] with per-context normalization."""
+    def _scan_exhaustive_2way_epistasis(
+        self, ctx_keys, wt_preds, delta_preds, ctx_probs, cov_ratio, exact_counts, pair_counts, predictor, domain
+    ):
+        """Step B (0-ODE, ~0.4s): Exhaustive E2[i,j;c] + prevalence/novelty-adjusted, degree-capped top pairs."""
         m = self.manifold
         cfg = self.config
         pair_rows = []
@@ -356,52 +441,65 @@ class CompassController:
                 y_add = wt_preds[ck] + delta_preds[(ck, ui)] + delta_preds[(ck, uj)]
                 epi2[idx] = float(torch.sqrt(torch.mean((p_cpu[j] - y_add).square())).item())
 
-        # Group by context key and build per-context median-normalized symmetric map E2_norm[ck, min(i,j), max(i,j)]
         by_ctx_raw = {}
         for idx, (ck, ui, uj) in enumerate(pair_specs):
             by_ctx_raw.setdefault(ck, []).append((float(epi2[idx]), ui, uj))
 
+        p0_prior = np.maximum(m.unit_prior, 1e-4)
         epi2_norm_map = {}
-        by_ctx_norm = {}
+        by_ctx_ranked = {}
         for ck, items in by_ctx_raw.items():
             vals = np.array([v for v, _, _ in items], dtype=np.float64)
             pos = vals[vals > 1e-8]
             med_ck = max(float(np.median(pos)), 1e-6) if len(pos) else 1.0
-            norm_list = []
+            ranked_list = []
             for raw_v, ui, uj in items:
                 nv = float(np.clip(raw_v / med_ck, 0.25, 4.0))
                 a, b = (ui, uj) if ui < uj else (uj, ui)
                 epi2_norm_map[(ck, a, b)] = nv
-                norm_list.append((nv, raw_v, ck, ui, uj))
-            norm_list.sort(reverse=True)
-            by_ctx_norm[ck] = norm_list
+                ex_n = exact_counts.get(((a, b), ck), 0)
+                pr_n = pair_counts.get((a, b, ck), 0)
+                adj_s2 = (
+                    nv
+                    * ((float(p0_prior[a]) * float(p0_prior[b])) ** 0.18)
+                    / np.sqrt(1.0 + ex_n / 2.0)
+                    / ((1.0 + pr_n / 25.0) ** 0.35)
+                    / ((float(cov_ratio[a]) * float(cov_ratio[b])) ** 0.35)
+                )
+                ranked_list.append((float(adj_s2), nv, ck, a, b))
+            ranked_list.sort(reverse=True)
+            by_ctx_ranked[ck] = ranked_list
 
-        # Allocate top-K epistasis pairs stratified across contexts strictly via adaptive ctx_probs
-        ck_weights = {ck: self._context_key_weight(ck, ctx_probs) for ck in by_ctx_norm}
+        # Allocate per-context quotas with prevalence-proportional per-unit degree cap preventing hub monopoly
+        ck_weights = {ck: self._context_key_weight(ck, ctx_probs) for ck in by_ctx_ranked}
         w_sum = sum(ck_weights.values())
-        top_pairs = []  # list of (norm_score, raw_score, ck, ui, uj)
-        for ck, items in by_ctx_norm.items():
-            quota = max(8, int(round(cfg.top_epistasis_pairs * (ck_weights[ck] / max(w_sum, 1e-12)))))
-            top_pairs.extend(items[:quota])
+        target_k = max(int(cfg.top_epistasis_pairs), 32)
+        top_pairs = []
+        for ck, items in by_ctx_ranked.items():
+            quota = max(8, int(round(target_k * (ck_weights[ck] / max(w_sum, 1e-12)))))
+            cap_map = self._unit_cap_map(quota, k_order=2)
+            top_pairs.extend(_greedy_degree_capped_select(items, quota, cap_map, lambda x: (x[3], x[4])))
         top_pairs.sort(reverse=True)
-        return top_pairs[:max(cfg.top_epistasis_pairs, 32)], epi2_norm_map, dict(
+        return top_pairs[:target_k], epi2_norm_map, dict(
             pairs_scanned_0ode=int(len(pair_rows)),
             top_epi2_max=round(float(epi2.max()), 3) if len(epi2) else 0.0,
             top_epi2_med=round(float(np.median(epi2)), 3) if len(epi2) else 0.0,
         )
 
-    def _mine_triangle_epistasis_cliques(self, ctx_keys, epi2_norm_map, ctx_probs, max_k):
-        """Step B2 (0-ODE, ~0.03s): Exact enumeration of top-C3 3-edge epistatic cliques per context."""
+    def _mine_triangle_epistasis_cliques(
+        self, ctx_keys, epi2_norm_map, ctx_probs, cov_ratio, exact_counts, pair_counts, max_k
+    ):
+        """Step B2 (0-ODE, ~0.04s): Prevalence- & novelty-adjusted, per-unit degree-capped C3 triangle cliques."""
         m = self.manifold
         cfg = self.config
         if max_k < 3 or not epi2_norm_map:
             return []
+        p0_prior = np.maximum(m.unit_prior, 1e-4)
         active_uids = [u.unit_id for u in m.units if u.count > 0]
         by_ctx_tri = {}
         for ck in ctx_keys:
             ctx_idx = self._ctx_map_from_key(ck)
             elig = [uid for uid in active_uids if m.unit_allows_context(uid, ctx_idx)]
-            # Cap unit fan-in to top-80 by mean 2-way epistasis for guaranteed O(80^3) speed on large domains
             if len(elig) > 80:
                 mean_e = []
                 for ua in elig:
@@ -416,6 +514,8 @@ class CompassController:
             tris = []
             for a in range(n_e):
                 ua = elig[a]
+                pa = float(p0_prior[ua])
+                ca = float(cov_ratio[ua])
                 for b in range(a + 1, n_e):
                     if not compat[a][b]:
                         continue
@@ -423,6 +523,9 @@ class CompassController:
                     e_ab = epi2_norm_map.get((ck, ua, ub), 1.0)
                     if e_ab < 0.85:
                         continue
+                    pab = pa * float(p0_prior[ub])
+                    cab = ca * float(cov_ratio[ub])
+                    n_ab = pair_counts.get((ua, ub, ck), 0)
                     for c in range(b + 1, n_e):
                         if not (compat[a][c] and compat[b][c]):
                             continue
@@ -430,7 +533,16 @@ class CompassController:
                         e_ac = epi2_norm_map.get((ck, ua, uc), 1.0)
                         e_bc = epi2_norm_map.get((ck, ub, uc), 1.0)
                         c3 = float((e_ab * e_ac * e_bc) ** (1.0 / 3.0))
-                        tris.append((c3, ck, ua, ub, uc))
+                        ex_3 = exact_counts.get(((ua, ub, uc), ck), 0)
+                        avg_pr = (n_ab + pair_counts.get((ua, uc, ck), 0) + pair_counts.get((ub, uc, ck), 0)) / 3.0
+                        adj_c3 = (
+                            c3
+                            * ((pab * float(p0_prior[uc])) ** 0.12)
+                            / np.sqrt(1.0 + ex_3)
+                            / ((1.0 + avg_pr / 30.0) ** 0.25)
+                            / ((cab * float(cov_ratio[uc])) ** 0.25)
+                        )
+                        tris.append((float(adj_c3), c3, ck, ua, ub, uc))
             if tris:
                 tris.sort(reverse=True)
                 by_ctx_tri[ck] = tris
@@ -443,7 +555,8 @@ class CompassController:
         top_cliques = []
         for ck, tris in by_ctx_tri.items():
             quota = max(12, int(round(target_k * (ck_weights[ck] / max(w_sum, 1e-12)))))
-            top_cliques.extend(tris[:quota])
+            cap_map = self._unit_cap_map(quota, k_order=3)
+            top_cliques.extend(_greedy_degree_capped_select(tris, quota, cap_map, lambda x: (x[3], x[4], x[5])))
         top_cliques.sort(reverse=True)
         return top_cliques[:target_k]
 
@@ -461,7 +574,7 @@ class CompassController:
         w /= w.sum()
         return int(self.rng.choice(valid_ids, p=w))
 
-    def _sample_fresh_k1_unit(self, ctx_idx, u_main, labeled_k1_discrete, round_k1_discrete):
+    def _sample_fresh_k1_unit(self, ctx_idx, u_weights, labeled_k1_discrete, round_k1_discrete):
         """Pick a k=1 unit avoiding already-labeled discrete (unit, ctx) pairs so k=1 dosage sweeps stay rich."""
         m = self.manifold
         ck = self._ctx_key_from_map(ctx_idx) if ctx_idx else ()
@@ -489,7 +602,7 @@ class CompassController:
             pool = valid_ids
             is_disc_pick = False
 
-        w = np.asarray([max(float(u_main[uid]), 1e-8) for uid in pool], dtype=np.float64)
+        w = np.asarray([max(float(u_weights[uid]), 1e-8) for uid in pool], dtype=np.float64)
         w /= w.sum()
         uid = int(self.rng.choice(pool, p=w))
         if is_disc_pick:
@@ -497,19 +610,18 @@ class CompassController:
         return uid
 
     def _synthesize_sparse_streams(
-        self, inputs, labeled_info, budget, top_epi_pairs, top_triangle_cliques, epi2_norm_map, ctx_probs
+        self, inputs, labeled_info, budget, unit_topos, u_maps, ctx_maps,
+        u_main, u_raw, pair_score, cov_ratio, support_counts,
+        top_epi_pairs, top_triangle_cliques, epi2_norm_map, ctx_probs,
     ):
-        """Synthesize decoupled virtual banks for Role 1 (Backbone), Role 2 (Epistasis/Cliff), and Role 3 (Residual)."""
+        """Synthesize decoupled prevalence-faithful virtual banks for Role 1, Role 2, and Role 3."""
         m = self.manifold
         cfg = self.config
         severity = labeled_info['severity']
-        z_u, unit_topos, _, u_maps, ctx_maps = m.decompose_matrix(inputs.params)
-        u_main, pair_score, cov_ratio, support_counts = self._compute_unit_attributions(z_u, unit_topos, severity)
 
         max_k = min(int(m.max_order if cfg.max_order is None else cfg.max_order), max(1, len(m.valid_blocks)))
         emp_orders, temp_45, backbone_orders, epi_orders, explore_orders = self._target_order_distributions(max_k)
 
-        # Track already-labeled discrete k=1 (unit_id, ctx_key) pairs to prevent late-round k=1 dedup exhaustion
         labeled_k1_discrete = set()
         for i, uids in enumerate(unit_topos):
             if len(uids) == 1 and (not m.units[uids[0]].is_fiber):
@@ -524,78 +636,89 @@ class CompassController:
         n_pure_anchor = max(16, int(round(budget * 1.15 * cfg.pure_anchor_fraction * 1.45)))
         n_spread_bank = max(48, int(round(budget * 1.15 * cfg.spread_anchor_fraction * 4.0)))
 
-        bad_prob = np.power(np.maximum(severity, 1e-4), 1.10)
+        bad_prob = np.power(np.maximum(severity, 1e-4), 1.05)
         bad_prob /= bad_prob.sum()
 
-        # --- Stream E1 (Role 2): Dosage-Varied Top-Epistasis k=2 Pairs (context-normalized scores!) ---
+        # --- Stream E1 (Role 2): Degree-Capped Top-Epistasis k=2 Pairs (2x deterministic sweep + gentle varied draws) ---
         stream_e1_params = []
         if top_epi_pairs:
-            p_scores = np.array([max(sc_n, 1e-4) for sc_n, _, _, _, _ in top_epi_pairs], dtype=np.float64)
-            p_w = np.power(p_scores, 0.75)
-            p_w /= p_w.sum()
-            for _ in range(n_e1):
-                _, _, ck, ui, uj = top_epi_pairs[int(self.rng.choice(len(top_epi_pairs), p=p_w))]
+            def _emit_pair(ck, ui, uj, fix_one=False):
                 ctx_ov = m.context_values_from_idx(self._ctx_map_from_key(ck)) if ck else None
                 p_vec = m.compose_units((ui, uj), self.rng, context_overrides=ctx_ov, balanced_context=True)
-                if self.rng.random() < 0.35:
+                if fix_one:
                     u_fix = m.units[ui if self.rng.random() < 0.5 else uj]
                     if not u_fix.is_composite:
                         sm_fix = m.submodes[u_fix.submode_ids[0]]
                         p_vec[list(sm_fix.cols)] = sm_fix.representative()
                 stream_e1_params.append(p_vec)
 
-        # --- Stream E2 (Role 2): Exact 0-ODE Triangle Epistasis Clique C3 + Exploratory Pair->Triple k=3 ---
+            # Part 1: Deterministic coverage (up to 2 realizations per top degree-capped pair: 1 boundary + 1 interior)
+            n_det_pairs = min(len(top_epi_pairs), max(1, int(round(n_e1 * 0.25))))
+            for idx_p in range(n_det_pairs):
+                _, _, ck, ui, uj = top_epi_pairs[idx_p]
+                _emit_pair(ck, ui, uj, fix_one=True)
+                if len(stream_e1_params) < n_e1:
+                    _emit_pair(ck, ui, uj, fix_one=False)
+
+            rem_e1 = max(0, n_e1 - len(stream_e1_params))
+            if rem_e1 > 0:
+                p_scores = np.array([max(sc_adj, 1e-4) for sc_adj, _, _, _, _ in top_epi_pairs], dtype=np.float64)
+                p_w = np.power(p_scores, 0.55)
+                p_w /= max(p_w.sum(), 1e-12)
+                for _ in range(rem_e1):
+                    _, _, ck, ui, uj = top_epi_pairs[int(self.rng.choice(len(top_epi_pairs), p=p_w))]
+                    _emit_pair(ck, ui, uj, fix_one=(self.rng.random() < 0.35))
+
+        # --- Stream E2 (Role 2): Degree-Capped 0-ODE Triangle Epistasis Cliques + Exploratory Pair->Triple k=3 ---
         stream_e2_params = []
         stream_e2_boosts = []
         stream_e2_meta = []
         triangle_scores_drawn = []
         if max_k >= 3 and (top_triangle_cliques or top_epi_pairs):
-            inv_sqrt_cov = 1.0 / np.sqrt(cov_ratio) if len(cov_ratio) else np.ones(len(m.units), dtype=np.float64)
+            p0_prior = np.maximum(m.unit_prior, 1e-4)
+            inv_cov = np.power(cov_ratio, -0.75) if len(cov_ratio) else np.ones(len(m.units), dtype=np.float64)
 
             def _emit_triple(ck, units_3, c3_val, prefer_boundary=False):
                 ctx_ov = m.context_values_from_idx(self._ctx_map_from_key(ck)) if ck else None
                 p_vec = m.compose_units(units_3, self.rng, context_overrides=ctx_ov, balanced_context=True)
-                if prefer_boundary or self.rng.random() < 0.45:
+                if prefer_boundary or self.rng.random() < 0.40:
                     for uid_x in units_3:
                         ux = m.units[uid_x]
                         if not ux.is_composite and ux.is_fiber:
                             smx = m.submodes[ux.submode_ids[0]]
-                            if prefer_boundary or self.rng.random() < 0.55:
+                            if prefer_boundary or self.rng.random() < 0.50:
                                 p_vec[list(smx.cols)] = smx.representative()
                 stream_e2_params.append(p_vec)
-                # Mild structural clique boost (~0.0..0.45) helping Role 2 preserve true 3-edge epistatic cliques
-                stream_e2_boosts.append(float(np.clip(0.30 * max(c3_val - 1.0, 0.0), 0.0, 0.45)))
+                # Gentle structural clique boost (~0.0..0.30) so it guides without overriding coverage/RelPRE
+                stream_e2_boosts.append(float(np.clip(0.20 * max(c3_val - 1.0, 0.0), 0.0, 0.30)))
                 stream_e2_meta.append((units_3, {}, m.decompose_context(p_vec)))
                 triangle_scores_drawn.append(float(c3_val))
 
-            # Part 1: Deterministic 1x coverage of EVERY top-C3 exact 3-edge clique (zero wasted duplicates!)
-            n_det = min(len(top_triangle_cliques), int(round(n_e2 * 0.45)))
+            # Part 1: Deterministic 1x coverage of EVERY degree-capped top-C3 clique
+            n_det = min(len(top_triangle_cliques), int(round(n_e2 * 0.40)))
             for idx_c in range(n_det):
-                c3_v, ck, ua, ub, uc = top_triangle_cliques[idx_c]
+                _, c3_v, ck, ua, ub, uc = top_triangle_cliques[idx_c]
                 _emit_triple(ck, tuple(sorted((ua, ub, uc))), c3_v, prefer_boundary=True)
 
             rem_e2 = max(0, n_e2 - len(stream_e2_params))
-            n_clq_var = int(round(rem_e2 * 0.75)) if top_triangle_cliques else 0
+            n_clq_var = int(round(rem_e2 * 0.72)) if top_triangle_cliques else 0
             n_pair_exp = rem_e2 - n_clq_var
 
-            # Part 2: Dosage-varied resampling across top-C3 cliques weighted by C3^1.5 * inverse unit coverage
+            # Part 2: Dosage-varied resampling weighted by prevalence/novelty-adjusted adj_c3^1.15
             if n_clq_var > 0 and top_triangle_cliques:
-                c_w = np.array([
-                    (max(c3_v, 1e-4) ** 1.5) * float(np.mean(inv_sqrt_cov[[ua, ub, uc]]))
-                    for c3_v, _, ua, ub, uc in top_triangle_cliques
-                ], dtype=np.float64)
+                c_w = np.array([max(adj_c3, 1e-4) ** 1.15 for adj_c3, _, _, _, _, _ in top_triangle_cliques], dtype=np.float64)
                 c_w /= max(c_w.sum(), 1e-12)
                 for _ in range(n_clq_var):
-                    c3_v, ck, ua, ub, uc = top_triangle_cliques[int(self.rng.choice(len(top_triangle_cliques), p=c_w))]
+                    _, c3_v, ck, ua, ub, uc = top_triangle_cliques[int(self.rng.choice(len(top_triangle_cliques), p=c_w))]
                     _emit_triple(ck, tuple(sorted((ua, ub, uc))), c3_v, prefer_boundary=False)
 
-            # Part 3: Exploratory top-pair + 3rd partner rescue (catches asymmetric 3-way suppressors with 1 weak edge)
+            # Part 3: Exploratory top-pair + 3rd partner rescue (catches asymmetric suppressors with 1 weak edge)
             if n_pair_exp > 0 and top_epi_pairs:
-                p_scores = np.array([max(sc_n, 1e-4) for sc_n, _, _, _, _ in top_epi_pairs], dtype=np.float64)
-                p_w = np.power(p_scores, 0.70)
-                p_w /= p_w.sum()
-                pos_u = u_main[u_main > 0]
-                u_norm = u_main / max(float(np.mean(pos_u)) if len(pos_u) else 1.0, 1e-8)
+                p_scores = np.array([max(sc_adj, 1e-4) for sc_adj, _, _, _, _ in top_epi_pairs], dtype=np.float64)
+                p_w = np.power(p_scores, 0.55)
+                p_w /= max(p_w.sum(), 1e-12)
+                pos_u = u_raw[u_raw > 0]
+                u_norm = u_raw / max(float(np.mean(pos_u)) if len(pos_u) else 1.0, 1e-8)
                 active_uids = [u.unit_id for u in m.units if u.count > 0]
                 partner_cache = {}
                 for _, _, ck, ui, uj in top_epi_pairs:
@@ -618,8 +741,11 @@ class CompassController:
                         e_jk = epi2_norm_map.get((ck, min(uj, uk), max(uj, uk)), 1.0)
                         c3_k = float((e_ij * e_ik * e_jk) ** (1.0 / 3.0))
                         c3_vals[idx_k] = c3_k
-                        # Balanced mix so moderate-2-way suppressor units still get explored
-                        w_vals[idx_k] = (0.35 * c3_k + 0.35 * float(u_norm[uk]) + 0.30) * float(inv_sqrt_cov[uk])
+                        w_vals[idx_k] = (
+                            (0.35 * c3_k + 0.35 * float(u_norm[uk]) + 0.30)
+                            * (float(p0_prior[uk]) ** 0.35)
+                            * float(inv_cov[uk])
+                        )
                     w_vals = np.maximum(w_vals, 1e-8)
                     w_vals /= w_vals.sum()
                     partner_cache[key_p] = (np.asarray(valid_uks, dtype=int), w_vals, c3_vals)
@@ -633,7 +759,7 @@ class CompassController:
                     uk = int(valid_uks[pick_i])
                     _emit_triple(ck, tuple(sorted((ui, uj, uk))), float(c3_vals[pick_i]), prefer_boundary=False)
 
-        # --- Stream A (Role 3): Adaptive-Context Badcase Motif-Unit Recombination (1 <= k <= max_k) ---
+        # --- Stream A (Role 3): Prevalence-Faithful Adaptive-Context Badcase Recombination (1 <= k <= max_k) ---
         stream_a_params = []
         stream_a_meta = []
         for _ in range(n_a):
@@ -708,7 +834,7 @@ class CompassController:
                 stream_a_params.append(p_vec)
                 stream_a_meta.append((units_sorted, u_ov, m.decompose_context(p_vec)))
 
-        # --- Stream B (Role 3): Adaptive-Context Tempered-Order & Fiber-Aware k=1 Exploration ---
+        # --- Stream B (Role 3): Prevalence-Faithful Tempered-Order & Fiber-Aware k=1 Exploration ---
         order_candidates = sorted(explore_orders.keys())
         o_probs = np.array([explore_orders[k] for k in order_candidates], dtype=np.float64)
         o_probs /= max(o_probs.sum(), 1e-12)
@@ -724,7 +850,7 @@ class CompassController:
                     continue
                 if m.can_add_unit((i,), j):
                     compat_pairs.append((i, j))
-                    compat_weights.append(max(float(pair_score[i, j]), 1e-6))
+                    compat_weights.append(max(float(pair_score[i, j]), 1e-8))
         compat_weights = np.asarray(compat_weights, dtype=np.float64)
         pair_cache = {}
 
@@ -771,20 +897,19 @@ class CompassController:
                 stream_b_params.append(p_vec)
                 stream_b_meta.append((units_sorted, {}, m.decompose_context(p_vec)))
 
-        # --- Role 1: Pure Causal-Motif Prior Anchors & Unweighted Stratified Spread Anchor Bank ---
-        n_p_emp = int(round(n_pure_anchor * 0.50))
+        # --- Role 1 (50%): Pure Causal-Motif Prior Anchors (70/30 emp/temp) & Dual-Space Spread Anchor Bank ---
+        n_p_emp = int(round(n_pure_anchor * 0.70))
         pure_anchor_params = np.vstack((
             m.sample_prior_params(n_p_emp, self.rng, order_probs=emp_orders, balanced_context=True, ctx_probs_override=ctx_probs),
             m.sample_prior_params(max(1, n_pure_anchor - n_p_emp), self.rng, order_probs=temp_45, balanced_context=True, ctx_probs_override=ctx_probs),
         ))
         self.rng.shuffle(pure_anchor_params)
 
-        n_s_emp = int(round(n_spread_bank * 0.50))
+        n_s_emp = int(round(n_spread_bank * 0.55))
         spread_parts = [
             m.sample_prior_params(n_s_emp, self.rng, order_probs=emp_orders, balanced_context=True, ctx_probs_override=ctx_probs),
             m.sample_prior_params(max(1, n_spread_bank - n_s_emp), self.rng, order_probs=temp_45, balanced_context=True, ctx_probs_override=ctx_probs),
         ]
-        # Top up spread bank with fresh k=1 candidates (unseen discrete + fibers) so late-round k=1 strata stay full
         n_spread_k1 = max(12, int(round(budget * 1.15 * cfg.spread_anchor_fraction * 0.14)))
         k1_topup = []
         for _ in range(n_spread_k1):
@@ -869,7 +994,6 @@ class CompassController:
             discrete_seeds,
             pure_anchor_params,
             spread_anchor_bank,
-            cov_ratio,
             backbone_orders,
             epi_orders,
             dict(
@@ -941,7 +1065,7 @@ class CompassController:
                 sm = m.submodes[target_f]
                 pts = sm.sweep(u_list)
                 cols = list(sm.cols)
-                boost = max(0.0, min(1.5, (ratio - 1.0) + (0.6 if has_jump else 0.0)))
+                boost = max(0.0, min(1.4, (ratio - 1.0) + (0.55 if has_jump else 0.0)))
                 for row_v in pts:
                     p_pt = base_p.copy()
                     p_pt[cols] = row_v
@@ -966,7 +1090,7 @@ class CompassController:
                 if ratio_d >= 1.05:
                     n_disc_cliffs += 1
                     bracket_params.append(p_on)
-                    bracket_boosts.append(max(0.0, min(1.3, ratio_d - 0.8)))
+                    bracket_boosts.append(max(0.0, min(1.2, ratio_d - 0.8)))
 
         return (
             np.asarray(bracket_params, dtype=np.float64) if bracket_params else np.empty((0, m.param_dim)),
@@ -984,7 +1108,7 @@ class CompassController:
         cfg = self.config
         severity = labeled_info['severity']
         u_train = domain.encode(inputs.params, rng=self.rng)
-        bad_prob = np.power(np.maximum(severity, 1e-4), 1.10)
+        bad_prob = np.power(np.maximum(severity, 1e-4), 1.05)
         bad_prob /= bad_prob.sum()
 
         n_guided = max(16, min(int(cfg.recomb_bank + cfg.order_explore_bank), max(budget * 4, 32)))
@@ -1047,8 +1171,8 @@ class CompassController:
         boost_arr = np.asarray(boosts, dtype=np.float64) if boosts else np.empty(0, dtype=np.float64)
         return cands, sigs, u_arr, tags, boost_arr
 
-    def _select_stratified_finalists(self, pre_score, strata_keys, strata_weights, max_fin):
-        """Select Stage-2 finalists per (order, context) stratum (85% top pre_score + 15% random background)."""
+    def _select_stratified_finalists(self, pre_score, strata_keys, strata_weights, max_fin, *, topos=None):
+        """Select Stage-2 finalists per (order, context) stratum with prevalence-scaled per-unit cap."""
         n = len(pre_score)
         if n <= max_fin:
             return np.arange(n, dtype=int)
@@ -1078,50 +1202,65 @@ class CompassController:
             order_b = b_idx[np.argsort(-pre_score[b_idx], kind='stable')]
             n_top = max(1, int(round(q * 0.85)))
             n_bg = q - n_top
-            picked.extend(order_b[:n_top].tolist())
-            rem = order_b[n_top:]
+            if topos is not None:
+                k_ord = max(1, int(key[0]))
+                cap_map = self._unit_cap_map(n_top, k_order=k_ord)
+                top_sel = _greedy_degree_capped_select(order_b.tolist(), n_top, cap_map, lambda idx: topos[idx])
+                top_set = set(top_sel)
+                rem = np.array([i for i in order_b if i not in top_set], dtype=int)
+                picked.extend(top_sel)
+            else:
+                picked.extend(order_b[:n_top].tolist())
+                rem = order_b[n_top:]
             if n_bg > 0 and len(rem) > 0:
                 bg = self.rng.choice(rem, size=min(n_bg, len(rem)), replace=False)
                 picked.extend(bg.tolist())
         return np.sort(np.asarray(picked, dtype=int))
 
     def plan_round(self, inputs, truth, predictor, domain, budget):
-        """Plan an entire round via 3 Decoupled Roles + Stratified PCA-16 Facility Location + 0-ODE Triangle Epistasis."""
+        """Plan an entire round via Prevalence-Faithful Dual-Space Stratified FL & Degree-Capped 0-ODE Cliques."""
         self.cycles += 1
         budget = int(budget)
         cfg = self.config
         sketch_dim = min(int(cfg.sketch_dim), 512)
         device = getattr(predictor, 'device', self.device)
 
-        # 1. Score all currently labeled training samples (regime-symmetric severity + dynamical summaries)
+        # 1. Score all currently labeled training samples + single decomposition of labeled cohort
         labeled_info = labeled_badcase_metrics(predictor, inputs, truth, sketch_dim=sketch_dim)
         labeled_summary = labeled_info['summary']
+        labeled_param_mat = self._active_params(inputs.params)
         is_sparse_ready = bool(self.manifold.is_sparse and len(self.manifold.units) > 0)
-        labeled_unit_mat = self.manifold.decompose_matrix(inputs.params)[0] if is_sparse_ready else None
 
-        # 2. Adaptive context probabilities + 0-ODE 2-way Epistasis Matrix -> Decoupled Virtual Banks
+        # 2. Adaptive context probs + prevalence/novelty-adjusted degree-capped 0-ODE Epistasis -> Virtual Banks
         wt_preds = delta_preds = None
         ctx_probs = {}
         epi_diag = {}
         ctx_diag = {}
         backbone_orders = {}
         epi_orders = {}
+        exact_counts = Counter()
         if is_sparse_ready:
+            labeled_unit_mat, unit_topos, _, u_maps, ctx_maps = self.manifold.decompose_matrix(inputs.params)
+            u_main, u_raw, pair_score, cov_ratio, exact_counts, pair_counts, support_counts = (
+                self._compute_unit_attributions(labeled_unit_mat, unit_topos, ctx_maps, labeled_info['severity'])
+            )
             ctx_probs, ctx_diag = self._compute_adaptive_context_probs(inputs, labeled_info['severity'])
             ctx_keys, wt_preds, delta_preds = self._build_single_unit_table(predictor, domain)
             top_epi_pairs, epi2_norm_map, epi_diag = self._scan_exhaustive_2way_epistasis(
-                ctx_keys, wt_preds, delta_preds, ctx_probs, predictor, domain
+                ctx_keys, wt_preds, delta_preds, ctx_probs, cov_ratio, exact_counts, pair_counts, predictor, domain
             )
             max_k_eff = min(int(self.manifold.max_order if cfg.max_order is None else cfg.max_order), max(1, len(self.manifold.valid_blocks)))
             top_triangle_cliques = self._mine_triangle_epistasis_cliques(
-                ctx_keys, epi2_norm_map, ctx_probs, max_k_eff
+                ctx_keys, epi2_norm_map, ctx_probs, cov_ratio, exact_counts, pair_counts, max_k_eff
             )
             (
                 p_e1, p_e2, b_e2, p_a, p_b, fiber_seeds, discrete_seeds,
-                p_pure_anc, p_spread_bank, cov_ratio,
+                p_pure_anc, p_spread_bank,
                 backbone_orders, epi_orders, attr_diag,
             ) = self._synthesize_sparse_streams(
-                inputs, labeled_info, budget, top_epi_pairs, top_triangle_cliques, epi2_norm_map, ctx_probs
+                inputs, labeled_info, budget, unit_topos, u_maps, ctx_maps,
+                u_main, u_raw, pair_score, cov_ratio, support_counts,
+                top_epi_pairs, top_triangle_cliques, epi2_norm_map, ctx_probs,
             )
             p_c, c_boost, cliff_diag = self._sweep_sparse_cliffs(fiber_seeds, discrete_seeds, predictor, domain)
             epi_streams = [
@@ -1134,6 +1273,7 @@ class CompassController:
                 ('order_epistasis', p_b, np.zeros(len(p_b), dtype=np.float64)),
             ]
         else:
+            labeled_unit_mat = None
             p_guided, p_pure_anc, p_spread_bank = self._synthesize_dense_streams(inputs, labeled_info, domain, budget)
             epi_streams = []
             res_streams = [('dense_guided', p_guided, np.zeros(len(p_guided), dtype=np.float64))]
@@ -1141,14 +1281,14 @@ class CompassController:
             attr_diag = {}
             cliff_diag = {}
 
-        # 3. Decoupled role budgets (45% Backbone [20% Pure + 25% Spread] + 25% Epistasis/Cliff + 30% Residual)
+        # 3. Decoupled role budgets (50% Backbone [24% Pure + 26% Dual-Space Spread] + 25% Epistasis/Cliff + 25% Residual)
         plan_total = int(np.ceil(budget * 1.15))
         n_pure_pick = min(plan_total, max(1, int(round(plan_total * cfg.pure_anchor_fraction))))
         n_spread_pick = min(plan_total - n_pure_pick, max(1, int(round(plan_total * cfg.spread_anchor_fraction))))
         n_epi_pick = min(plan_total - n_pure_pick - n_spread_pick, int(round(plan_total * cfg.epistasis_fraction))) if epi_streams else 0
         n_res_pick = max(0, plan_total - n_pure_pick - n_spread_pick - n_epi_pick)
 
-        # Deduplicate Role 1 (Pure + Spread), Role 2 (Epistasis/Cliff), and Role 3 (Residual)
+        # Deduplicate Role 1, Role 2, and Role 3
         pure_c, pure_s, pure_u = domain.make_candidates(domain.encode(p_pure_anc, rng=self.rng), tag='compass_pure_anchor')
         local_seen = set(pure_s)
         if len(pure_c) < n_pure_pick:
@@ -1171,33 +1311,44 @@ class CompassController:
         r2_cands, r2_sigs, r2_u, r2_tags, r2_boost = self._dedup_streams(epi_streams, domain, local_seen)
         r3_cands, r3_sigs, r3_u, r3_tags, r3_boost = self._dedup_streams(res_streams, domain, local_seen)
 
-        # Build conditioned dynamical-response set L U PureAnchors
+        # Build conditioned dual-space set L U PureAnchors
         if len(pure_p_sel) > 0:
             pure_view = self._prepare_pool_view(pure_p_sel, domain)
             _, pure_sum, _, _ = forward_latent_and_summary(predictor, pure_view, sketch_dim=sketch_dim, need_physical=False)
             cond_summary = np.vstack((labeled_summary, pure_sum)) if len(labeled_summary) else pure_sum
+            cond_param_mat = np.vstack((labeled_param_mat, self._active_params(pure_p_sel))) if len(labeled_param_mat) else self._active_params(pure_p_sel)
             if is_sparse_ready and labeled_unit_mat is not None:
                 cond_unit_mat = np.vstack((labeled_unit_mat, self.manifold.decompose_matrix(pure_p_sel)[0]))
             else:
                 cond_unit_mat = None
         else:
             cond_summary = labeled_summary
+            cond_param_mat = labeled_param_mat
             cond_unit_mat = labeled_unit_mat
 
-        # 4. Role 1B: Unweighted Stratified PCA-16 Submodular Facility Location Spread Anchors (25%)
+        # 4. Role 1B: Prevalence-Faithful Dual-Space Stratified Submodular Facility Location Spread Anchors (26%)
         chosen_spread = []
         if len(spr_c) > 0 and n_spread_pick > 0:
             spr_p_mat = domain.decode(spr_u)
             spr_view = self._prepare_pool_view(spr_p_mat, domain)
             _, spr_sum, _, _ = forward_latent_and_summary(predictor, spr_view, sketch_dim=sketch_dim, need_physical=False)
+            spr_param_mat = self._active_params(spr_p_mat)
             if is_sparse_ready:
                 spr_unit_mat, spr_topos, _, _, _ = self.manifold.decompose_matrix(spr_p_mat)
                 spr_strata = [(len(spr_topos[i]), self._ctx_key_from_row(spr_p_mat[i])) for i in range(len(spr_p_mat))]
                 spr_weights = self._build_strata_weights(spr_strata, backbone_orders, ctx_probs)
+                # Density-calibrated empirical prior weight (zero error bias) preventing FL rare-unit inversion
+                spr_prev = self._prevalence_density_factor(spr_topos, exponent=0.75)
+                inv_cov_spr = np.power(cov_ratio, -0.75) if len(cov_ratio) else None
+                if inv_cov_spr is not None:
+                    for i_s, uids in enumerate(spr_topos):
+                        if uids:
+                            spr_prev[i_s] *= float(np.clip(np.mean(inv_cov_spr[list(uids)]), 0.35, 2.20))
             else:
                 spr_unit_mat = None
                 spr_strata = None
                 spr_weights = None
+                spr_prev = None
             spr_sel = stratified_trajectory_diverse_select(
                 spr_sum, min(n_spread_pick, len(spr_c)),
                 strata_keys=spr_strata,
@@ -1205,14 +1356,19 @@ class CompassController:
                 labeled_summary=cond_summary,
                 cand_unit_mat=spr_unit_mat,
                 labeled_unit_mat=cond_unit_mat,
-                risk_weights=None,
+                cand_param_mat=spr_param_mat,
+                labeled_param_mat=cond_param_mat,
+                risk_weights=spr_prev,
+                alpha=1.0,
                 pca_dim=cfg.pca_dim,
                 topo_weight=cfg.topo_weight,
+                param_weight=cfg.param_weight,
                 device=device,
             )
             chosen_spread = [(spr_c[int(i)], spr_s[int(i)], 'spread_anchor') for i in spr_sel]
             if len(spr_sel):
                 cond_summary = np.vstack((cond_summary, spr_sum[spr_sel])) if len(cond_summary) else spr_sum[spr_sel]
+                cond_param_mat = np.vstack((cond_param_mat, spr_param_mat[spr_sel])) if len(cond_param_mat) else spr_param_mat[spr_sel]
                 if is_sparse_ready and cond_unit_mat is not None and spr_unit_mat is not None:
                     cond_unit_mat = np.vstack((cond_unit_mat, spr_unit_mat[spr_sel]))
 
@@ -1230,17 +1386,25 @@ class CompassController:
             r2_p = domain.decode(r2_u) if n_r2 > 0 else np.empty((0, self.manifold.param_dim), dtype=np.float64)
             r3_p = domain.decode(r3_u) if n_r3 > 0 else np.empty((0, self.manifold.param_dim), dtype=np.float64)
             all_p = np.vstack((r2_p, r3_p)) if (n_r2 > 0 and n_r3 > 0) else (r2_p if n_r2 > 0 else r3_p)
+            all_param_mat = self._active_params(all_p)
 
             if is_sparse_ready:
                 all_unit_mat, all_topos, _, _, _ = self.manifold.decompose_matrix(all_p)
                 all_ctx_keys = [self._ctx_key_from_row(row) for row in all_p]
                 all_orders = np.array([len(t) for t in all_topos], dtype=int)
                 all_cov_damp = np.ones(n_virtual_guided, dtype=np.float64)
-                if len(cov_ratio):
-                    inv_sqrt_cov = 1.0 / np.sqrt(cov_ratio)
-                    for idx_g, uids in enumerate(all_topos):
-                        if uids:
-                            all_cov_damp[idx_g] = float(np.clip(np.mean(inv_sqrt_cov[list(uids)]), 0.55, 1.70))
+                inv_cov_sel = np.power(cov_ratio, -0.75) if len(cov_ratio) else None
+                for idx_g, uids in enumerate(all_topos):
+                    if uids:
+                        u_d = float(np.clip(np.mean(inv_cov_sel[list(uids)]), 0.35, 2.20)) if inv_cov_sel is not None else 1.0
+                        # Exact-topology novelty damping on k>=2 & discrete k=1 prevents cross-round pair/clique hoarding
+                        apply_topo_nov = (len(uids) >= 2) or (not self.manifold.units[uids[0]].is_fiber)
+                        if apply_topo_nov:
+                            ex_n = exact_counts.get((uids, all_ctx_keys[idx_g]), 0)
+                            t_d = float(1.0 / ((1.0 + ex_n) ** 0.35))
+                        else:
+                            t_d = 1.0
+                        all_cov_damp[idx_g] = u_d * t_d
             else:
                 all_unit_mat = None
                 all_topos = None
@@ -1248,7 +1412,6 @@ class CompassController:
                 all_orders = None
                 all_cov_damp = np.ones(n_virtual_guided, dtype=np.float64)
 
-            # Single-pass forward + exact on-the-fly E_epi + single Ridge fit across Role 2 & Role 3
             all_view = self._prepare_pool_view(all_p, domain)
             all_lat, all_sum, all_epi_raw = forward_latent_summary_and_epistasis(
                 predictor, all_view,
@@ -1261,7 +1424,7 @@ class CompassController:
                 all_lat, all_sum,
             )
 
-            # Split slices cleanly into Role 2 [0:n_r2] and Role 3 [n_r2:n_r2+n_r3]
+            # Role 2 Stage-1 stratified finalist funnel
             if n_r2 > 0 and n_epi_pick > 0:
                 r2_orders = all_orders[:n_r2] if all_orders is not None else None
                 r2_ctx = all_ctx_keys[:n_r2] if all_ctx_keys is not None else None
@@ -1273,20 +1436,25 @@ class CompassController:
                     all_epi_raw[:n_r2], r2_orders, r2_ctx, lo=0.40, hi=3.5, skip_orders=(0, 1)
                 )
                 w2_r, w2_e = float(cfg.epi_ridge_weight), float(cfg.epi_epistasis_weight)
+                r2_prev = self._prevalence_density_factor(all_topos[:n_r2], exponent=0.55) if is_sparse_ready else np.ones(n_r2)
                 r2_pre = (
                     np.power(np.maximum(r2_ridge_norm, 1e-3), w2_r / max(w2_r + w2_e, 1e-6))
                     * np.power(np.maximum(r2_epi_norm, 1e-3), w2_e / max(w2_r + w2_e, 1e-6))
                     * (1.0 + r2_boost)
                     * all_cov_damp[:n_r2]
+                    * r2_prev
                 )
                 max_r2_fin = max(int(cfg.epi_finalist_pool_size), n_epi_pick * 3)
-                r2_fin_idx = self._select_stratified_finalists(r2_pre, r2_strata, r2_strata_w, max_r2_fin)
+                r2_fin_idx = self._select_stratified_finalists(
+                    r2_pre, r2_strata, r2_strata_w, max_r2_fin,
+                    topos=(all_topos[:n_r2] if is_sparse_ready else None),
+                )
             else:
                 r2_fin_idx = np.empty(0, dtype=int)
-                r2_ridge_norm = r2_epi_norm = np.empty(0, dtype=np.float64)
+                r2_ridge_norm = r2_epi_norm = r2_prev = np.empty(0, dtype=np.float64)
                 r2_orders = r2_ctx = r2_strata = r2_strata_w = None
 
-            # Role 3 uses ZERO Stage-1 truncation: every Role 3 candidate enters RelPRE directly
+            # Role 3 uses ZERO Stage-1 truncation
             r3_active = (n_r3 > 0 and n_res_pick > 0)
             r3_global_idx = np.arange(n_r2, n_r2 + n_r3, dtype=int) if r3_active else np.empty(0, dtype=int)
 
@@ -1306,7 +1474,7 @@ class CompassController:
 
             n_r2_fin = len(r2_fin_idx)
 
-            # --- Role 2 Selection: Stratified PCA-16 Facility Location over Epistasis & Cliff Finalists (25%) ---
+            # --- Role 2 Selection: Dual-Space Stratified Facility Location over Epistasis & Cliff Finalists (25%) ---
             if n_r2_fin > 0 and n_epi_pick > 0:
                 r2_fin_orders = r2_orders[r2_fin_idx] if r2_orders is not None else None
                 r2_fin_ctx = [r2_ctx[int(i)] for i in r2_fin_idx] if r2_ctx is not None else None
@@ -1323,8 +1491,10 @@ class CompassController:
                     * np.power(np.maximum(r2_phys_norm, 1e-3), w2_p / w2_sum)
                     * (1.0 + r2_boost[r2_fin_idx])
                     * all_cov_damp[r2_fin_idx]
+                    * r2_prev[r2_fin_idx]
                 )
                 r2_fin_unit = all_unit_mat[r2_fin_idx] if all_unit_mat is not None else None
+                r2_fin_param = all_param_mat[r2_fin_idx]
                 r2_sel_loc = stratified_trajectory_diverse_select(
                     all_sum[r2_fin_idx], min(n_epi_pick, n_r2_fin),
                     strata_keys=r2_fin_strata,
@@ -1332,10 +1502,13 @@ class CompassController:
                     labeled_summary=cond_summary,
                     cand_unit_mat=r2_fin_unit,
                     labeled_unit_mat=cond_unit_mat,
+                    cand_param_mat=r2_fin_param,
+                    labeled_param_mat=cond_param_mat,
                     risk_weights=r2_risk,
                     alpha=cfg.epi_risk_alpha,
                     pca_dim=cfg.pca_dim,
                     topo_weight=cfg.topo_weight,
+                    param_weight=cfg.param_weight,
                     device=device,
                 )
                 sel_r2_orig = r2_fin_idx[r2_sel_loc]
@@ -1345,10 +1518,11 @@ class CompassController:
                     stream_counts[r2_tags[oi]] += 1
                 if len(sel_r2_orig):
                     cond_summary = np.vstack((cond_summary, all_sum[sel_r2_orig])) if len(cond_summary) else all_sum[sel_r2_orig]
+                    cond_param_mat = np.vstack((cond_param_mat, all_param_mat[sel_r2_orig])) if len(cond_param_mat) else all_param_mat[sel_r2_orig]
                     if is_sparse_ready and cond_unit_mat is not None and all_unit_mat is not None:
                         cond_unit_mat = np.vstack((cond_unit_mat, all_unit_mat[sel_r2_orig]))
 
-            # --- Role 3 Selection: Stratified PCA-16 Facility Location over Full Residual Pool (30%, zero truncation) ---
+            # --- Role 3 Selection: Dual-Space Stratified Facility Location over Full Residual Pool (25%) ---
             if r3_active:
                 r3_orders = all_orders[n_r2:] if all_orders is not None else None
                 r3_ctx = all_ctx_keys[n_r2:] if all_ctx_keys is not None else None
@@ -1365,15 +1539,17 @@ class CompassController:
                 w3_e = float(cfg.residual_epistasis_weight) if is_sparse_ready else 0.0
                 w3_p = float(cfg.residual_physics_weight) if phys_active else 0.0
                 w3_sum = max(w3_r + w3_e + w3_p, 1e-8)
+                r3_prev = self._prevalence_density_factor(all_topos[n_r2:], exponent=0.75) if is_sparse_ready else np.ones(n_r3)
                 r3_risk = (
                     np.power(np.maximum(r3_ridge_norm, 1e-3), w3_r / w3_sum)
                     * np.power(np.maximum(r3_epi_norm, 1e-3), w3_e / w3_sum)
                     * np.power(np.maximum(r3_phys_norm, 1e-3), w3_p / w3_sum)
                     * (1.0 + r3_boost)
                     * all_cov_damp[n_r2:]
+                    * r3_prev
                 )
                 r3_unit = all_unit_mat[n_r2:] if all_unit_mat is not None else None
-                # Also absorb any small unfilled shortfall from Role 2 so total planned hits target cleanly
+                r3_param = all_param_mat[n_r2:]
                 r3_budget = min(n_res_pick + max(0, n_epi_pick - len(chosen_epi)), n_r3)
                 r3_sel_loc = stratified_trajectory_diverse_select(
                     all_sum[n_r2:], r3_budget,
@@ -1382,10 +1558,13 @@ class CompassController:
                     labeled_summary=cond_summary,
                     cand_unit_mat=r3_unit,
                     labeled_unit_mat=cond_unit_mat,
+                    cand_param_mat=r3_param,
+                    labeled_param_mat=cond_param_mat,
                     risk_weights=r3_risk,
                     alpha=cfg.residual_risk_alpha,
                     pca_dim=cfg.pca_dim,
                     topo_weight=cfg.topo_weight,
+                    param_weight=cfg.param_weight,
                     device=device,
                 )
                 for loc_i in r3_sel_loc:
@@ -1393,7 +1572,7 @@ class CompassController:
                     chosen_res.append((r3_cands[li], r3_sigs[li], r3_tags[li]))
                     stream_counts[r3_tags[li]] += 1
 
-        # 6. Deterministically interleave all 4 roles proportionally so the exact [:budget] prefix matches every role & stratum
+        # 6. Deterministically interleave all 4 roles proportionally so [:budget] matches every role & stratum
         combined = _interleave_lists([
             ('pure_anchor', chosen_pure),
             ('spread_anchor', chosen_spread),
@@ -1415,7 +1594,7 @@ class CompassController:
                     ctx_counts[str(self._ctx_key_from_row(vec))] += 1
 
         self.last_diagnostics = dict(
-            version='compass_v5',
+            version='compass_v6',
             cycle=int(self.cycles),
             manifold=self.manifold.summary(),
             virtual_guided_screened=int(n_virtual_guided),

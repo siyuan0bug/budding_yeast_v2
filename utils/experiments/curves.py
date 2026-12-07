@@ -446,18 +446,23 @@ def _round_panel(ax, history, title, context=None):
     subtitle=' | '.join(f'{key}: {context[key]}' for key in
         ('model','loss','pool','method','seed') if key in context)
     window_start = context.get('final_window_start')
-    if window_start is None:
-        subtitle+='\nNormalization refitted on cumulative synthetic training; compare physical bVRMSE / SafeRelL2 across rounds'
-    else:
-        subtitle+=f'\nFrozen initial-train normalization | Best validation checkpoint from epoch {window_start}'
     eligible = [row for row in history if window_start is None or row['epoch'] >= window_start]
     eligible = [(row['epoch'],row.get('val_error',row.get('val_macro_rel_l2',np.nan))) for row in eligible]
     eligible = [(epoch,value) for epoch,value in eligible if np.isfinite(value)]
     checkpoint_info=None
+    selected_epoch=None
     if eligible:
         epoch,value=min(eligible,key=lambda item:item[1])
+        selected_epoch=epoch
         checkpoint_info=(checkpoint_name,value,epoch)
         ax.axvline(epoch,color='#607d8b',ls=':',alpha=.65,label=f'Best validation (epoch {epoch})')
+    if window_start is None:
+        subtitle+='\nNormalization refitted on cumulative synthetic training; compare physical bVRMSE / SafeRelL2 across rounds'
+    else:
+        last_epoch = max(row['epoch'] for row in history) if history else window_start
+        window_str = f'{window_start}-{last_epoch}' if last_epoch >= window_start else f'{window_start}+'
+        sel_str = f' (selected: ep {selected_epoch})' if selected_epoch is not None else ''
+        subtitle+=f'\nFrozen initial-train normalization | Best val checkpoint in epochs {window_str}{sel_str}'
     if 'training_rows' in context:title+=f" | {context['training_rows']:,} synthetic training samples"
     right_label=('Test Real Mutants Bounded VRMSE (Denorm Physical)' if has_real_bvrmse
                  else physical_name if (physical and not has_real) else None)

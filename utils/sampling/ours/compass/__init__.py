@@ -1,4 +1,4 @@
-"""COMPASS v5: Decoupled-Role Stratified PCA-16 Facility Location & 0-ODE Triangle Epistasis Synthesis."""
+"""COMPASS v6: Prevalence-Faithful Dual-Space Stratified FL & Degree-Capped 0-ODE Triangle Epistasis."""
 from .controller import CompassConfig, CompassController
 from .manifold import CompositionalManifold, ContextVariable, MotifUnit, SubMode
 from .selection import stratified_trajectory_diverse_select, trajectory_response_diverse_select

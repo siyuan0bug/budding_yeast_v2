@@ -1,20 +1,21 @@
-"""Zero-Leverage PCA-16 Submodular Risk-Weighted Facility Location in Dynamical-Response Space.
+"""Zero-Leverage Dual-Space (PCA-16 Dynamical + Motif Topology + Active Parameter) Submodular Facility Location.
 
 Maximizes the monotone submodular weighted coverage objective conditioned on already-labeled cohort L:
 
     F(S | L) = sum_{j in C} w_j * max_{i in L U S} K(z_j, z_i)
 
-where z_i lives in the compact top-r PCA subspace (r=16) of robust-standardized physical
-trajectory summaries ([mean, std, max_down]) augmented with motif-unit topology indicators,
-and K(z_j, z_i) = exp(-||z_j - z_i||_2^2 / (2 * sigma^2)) is a locally calibrated RBF kernel.
+where z_i combines:
+1. Top-r PCA subspace (r=16) of robust-standardized physical trajectory summaries ([mean, std, max_down]);
+2. Compositional motif-unit topology indicators (unit-normalized);
+3. Robust-standardized active parameter / fiber-dosage coordinates (eliminating FNO blind-spot collapse
+   when distinct continuous dosages produce similar early-round predictions).
 
 Properties:
 - Zero lev_ll (zero leverage scores, zero Gram/Cholesky inversion);
 - Eliminates 117-D Euclidean distance concentration via compact PCA-16 dynamical projection;
+- Directly reduces local k-NN parameter gaps while preserving full dynamical-response diversity;
 - Deterministic accelerated lazy-greedy optimization (Minoux 1978) with exact (1 - 1/e)
-  submodular optimality guarantee and zero random-draw seed variance;
-- Simultaneously covers dense interior modes (protecting Easycase & P3/P4 arrested regimes)
-  and isolated high-risk / high-epistasis clusters (slashing Badcases).
+  submodular optimality guarantee and zero random-draw seed variance.
 """
 import heapq
 import numpy as np
@@ -23,8 +24,9 @@ import torch
 
 def _build_compact_response_embeddings(cand_summary, labeled_summary=None, *,
                                        cand_unit_mat=None, labeled_unit_mat=None,
-                                       pca_dim=16, topo_weight=0.25):
-    """Project standardized 3C physical trajectory summaries onto top-r PCA dynamical axes + motif topology."""
+                                       cand_param_mat=None, labeled_param_mat=None,
+                                       pca_dim=16, topo_weight=0.25, param_weight=0.35):
+    """Build dual-space embeddings: PCA-r dynamical trajectory axes + motif topology + active parameter geometry."""
     c_sum = np.asarray(cand_summary, dtype=np.float64)
     if c_sum.ndim != 2 or c_sum.shape[1] == 0:
         raise ValueError('cand_summary must be a non-empty 2D array')
@@ -71,20 +73,47 @@ def _build_compact_response_embeddings(cand_summary, labeled_summary=None, *,
     if l_dyn is not None:
         l_dyn = l_dyn / norm_div
 
+    c_blocks = [c_dyn]
+    l_blocks = [l_dyn] if l_dyn is not None else None
+
     if cand_unit_mat is not None and cand_unit_mat.shape[1] > 0 and float(topo_weight) > 0.0:
         w_t = float(np.sqrt(topo_weight))
         cu = np.asarray(cand_unit_mat, dtype=np.float64)
         cu_norm = cu / np.maximum(np.linalg.norm(cu, axis=1, keepdims=True), 1.0)
-        c_feat = np.concatenate((c_dyn, w_t * cu_norm), axis=1)
-        if l_dyn is not None and labeled_unit_mat is not None and len(labeled_unit_mat) == len(l_dyn):
+        c_blocks.append(w_t * cu_norm)
+        if l_blocks is not None and labeled_unit_mat is not None and len(labeled_unit_mat) == len(l_dyn):
             lu = np.asarray(labeled_unit_mat, dtype=np.float64)
             lu_norm = lu / np.maximum(np.linalg.norm(lu, axis=1, keepdims=True), 1.0)
-            l_feat = np.concatenate((l_dyn, w_t * lu_norm), axis=1)
+            l_blocks.append(w_t * lu_norm)
         else:
-            l_feat = None
+            l_blocks = None
+
+    if cand_param_mat is not None and cand_param_mat.shape[1] > 0 and float(param_weight) > 0.0:
+        w_p = float(np.sqrt(param_weight))
+        cp = np.asarray(cand_param_mat, dtype=np.float64)
+        has_lp = (l_blocks is not None and labeled_param_mat is not None and len(labeled_param_mat) == len(l_dyn))
+        lp = np.asarray(labeled_param_mat, dtype=np.float64) if has_lp else None
+        joint_p = np.vstack((lp, cp)) if has_lp else cp
+        mean_p = joint_p.mean(axis=0)
+        std_p = joint_p.std(axis=0)
+        # Scale by active range (p99 - p01) floored by 2*std so rare sparse perturbations don't blow up Euclidean distance
+        p01, p99 = np.percentile(joint_p, [1.0, 99.0], axis=0)
+        span_p = np.maximum(np.maximum(p99 - p01, 2.0 * std_p), 1e-6)
+        cp_s = np.tanh(((cp - mean_p) / span_p) * 1.5)
+        lp_s = np.tanh(((lp - mean_p) / span_p) * 1.5) if has_lp else None
+        ref_p = np.tanh(((joint_p - mean_p) / span_p) * 1.5) if len(cp_s) < 16 else cp_s
+        rms_p = max(float(np.sqrt(np.mean(np.sum(ref_p ** 2, axis=1)))), 1e-6)
+        c_blocks.append(w_p * (cp_s / rms_p))
+        if has_lp:
+            l_blocks.append(w_p * (lp_s / rms_p))
+        else:
+            l_blocks = None
+
+    c_feat = np.concatenate(c_blocks, axis=1) if len(c_blocks) > 1 else c_blocks[0]
+    if l_blocks is not None and len(l_blocks) == len(c_blocks):
+        l_feat = np.concatenate(l_blocks, axis=1) if len(l_blocks) > 1 else l_blocks[0]
     else:
-        c_feat = c_dyn
-        l_feat = l_dyn
+        l_feat = None
     return c_feat, l_feat
 
 
@@ -96,17 +125,20 @@ def trajectory_response_diverse_select(
     labeled_summary=None,
     cand_unit_mat=None,
     labeled_unit_mat=None,
+    cand_param_mat=None,
+    labeled_param_mat=None,
     risk_weights=None,
     alpha=0.80,
     pca_dim=16,
     topo_weight=0.25,
+    param_weight=0.35,
     bandwidth_quantile=0.25,
     device='cpu',
     # Legacy kwargs accepted cleanly for backward-compatible test/caller signatures
     beta=None,
     rng=None,
 ):
-    """Deterministic Lazy-Greedy Submodular Risk-Weighted Facility Location in PCA-16 dynamical space."""
+    """Deterministic Lazy-Greedy Submodular Risk-Weighted Facility Location in Dual Dynamical+Parameter space."""
     n_cand = len(cand_summary)
     budget = min(int(budget), n_cand)
     if budget <= 0:
@@ -117,7 +149,8 @@ def trajectory_response_diverse_select(
     c_feat, l_feat = _build_compact_response_embeddings(
         cand_summary, labeled_summary,
         cand_unit_mat=cand_unit_mat, labeled_unit_mat=labeled_unit_mat,
-        pca_dim=pca_dim, topo_weight=topo_weight,
+        cand_param_mat=cand_param_mat, labeled_param_mat=labeled_param_mat,
+        pca_dim=pca_dim, topo_weight=topo_weight, param_weight=param_weight,
     )
     if not np.isfinite(c_feat).all():
         raise ValueError('Nonfinite candidate embeddings in trajectory_response_diverse_select')
@@ -265,14 +298,17 @@ def stratified_trajectory_diverse_select(
     labeled_summary=None,
     cand_unit_mat=None,
     labeled_unit_mat=None,
+    cand_param_mat=None,
+    labeled_param_mat=None,
     risk_weights=None,
     alpha=0.50,
     pca_dim=16,
     topo_weight=0.25,
+    param_weight=0.35,
     bandwidth_quantile=0.25,
     device='cpu',
 ):
-    """Quota-protected deterministic PCA-16 Submodular Facility Location across (order, context) strata."""
+    """Quota-protected deterministic Dual-Space Submodular Facility Location across (order, context) strata."""
     n_cand = len(cand_summary)
     budget = min(int(budget), n_cand)
     if budget <= 0:
@@ -285,8 +321,10 @@ def stratified_trajectory_diverse_select(
             labeled_summary=labeled_summary,
             cand_unit_mat=cand_unit_mat,
             labeled_unit_mat=labeled_unit_mat,
+            cand_param_mat=cand_param_mat,
+            labeled_param_mat=labeled_param_mat,
             risk_weights=risk_weights,
-            alpha=alpha, pca_dim=pca_dim, topo_weight=topo_weight,
+            alpha=alpha, pca_dim=pca_dim, topo_weight=topo_weight, param_weight=param_weight,
             bandwidth_quantile=bandwidth_quantile, device=device,
         )
 
@@ -305,14 +343,17 @@ def stratified_trajectory_diverse_select(
             per_key_lists[key] = idxs.tolist()
             continue
         sub_unit = cand_unit_mat[idxs] if cand_unit_mat is not None else None
+        sub_param = cand_param_mat[idxs] if cand_param_mat is not None else None
         sub_risk = np.asarray(risk_weights, dtype=np.float64)[idxs] if risk_weights is not None else None
         loc_sel = trajectory_response_diverse_select(
             cand_summary[idxs], q,
             labeled_summary=labeled_summary,
             cand_unit_mat=sub_unit,
             labeled_unit_mat=labeled_unit_mat,
+            cand_param_mat=sub_param,
+            labeled_param_mat=labeled_param_mat,
             risk_weights=sub_risk,
-            alpha=alpha, pca_dim=pca_dim, topo_weight=topo_weight,
+            alpha=alpha, pca_dim=pca_dim, topo_weight=topo_weight, param_weight=param_weight,
             bandwidth_quantile=bandwidth_quantile, device=device,
         )
         per_key_lists[key] = idxs[loc_sel].tolist()
