@@ -62,8 +62,10 @@ def _build_compact_response_embeddings(cand_summary, labeled_summary=None, *,
         c_dyn = c_std - mean_fit[None, :]
         l_dyn = (l_std - mean_fit[None, :]) if has_l else None
 
-    # Normalize dynamical block to unit RMS radius
-    rms_norm = float(np.sqrt(np.mean(np.sum(c_dyn ** 2, axis=1))))
+    # Normalize dynamical block to unit RMS radius (use fit_mat if candidate bucket is very small)
+    ref_mat = ((fit_mat - mean_fit[None, :]) @ basis) if (r >= 1 and centered.shape[1] > r) else (fit_mat - mean_fit[None, :])
+    rms_src = c_dyn if len(c_dyn) >= 16 else ref_mat
+    rms_norm = float(np.sqrt(np.mean(np.sum(rms_src ** 2, axis=1))))
     norm_div = max(rms_norm, 1e-6)
     c_dyn = c_dyn / norm_div
     if l_dyn is not None:
@@ -203,3 +205,131 @@ def trajectory_response_diverse_select(
         selected.extend(rem.tolist())
 
     return np.asarray(selected, dtype=np.int64)
+
+
+def _allocate_strata_quotas(bucket_sizes, strata_weights, total_budget):
+    """Deterministically allocate integer quotas across strata, redistributing unfillable shortfall cleanly."""
+    keys = sorted(bucket_sizes.keys())
+    total_avail = sum(bucket_sizes.values())
+    target = min(int(total_budget), int(total_avail))
+    if target <= 0 or not keys:
+        return {k: 0 for k in keys}
+
+    quotas = {k: 0 for k in keys}
+    rem_cap = {k: int(bucket_sizes[k]) for k in keys}
+    weights = {k: max(float(strata_weights.get(k, 1.0)), 1e-8) for k in keys}
+    remaining = target
+
+    while remaining > 0:
+        active = [k for k in keys if rem_cap[k] > 0]
+        if not active:
+            break
+        w_sum = sum(weights[k] for k in active)
+        raw = {k: remaining * (weights[k] / max(w_sum, 1e-12)) for k in active}
+        added = 0
+        for k in active:
+            take = min(rem_cap[k], int(np.floor(raw[k])))
+            if take > 0:
+                quotas[k] += take
+                rem_cap[k] -= take
+                added += take
+        remaining -= added
+        if remaining <= 0:
+            break
+        # Largest remainder tie-broken deterministically by key
+        still = [k for k in active if rem_cap[k] > 0]
+        if not still:
+            break
+        still.sort(key=lambda k: (-(raw[k] - np.floor(raw[k])), k))
+        progressed = False
+        for k in still:
+            if remaining <= 0:
+                break
+            if rem_cap[k] > 0:
+                quotas[k] += 1
+                rem_cap[k] -= 1
+                remaining -= 1
+                progressed = True
+        if not progressed:
+            break
+    return quotas
+
+
+@torch.no_grad()
+def stratified_trajectory_diverse_select(
+    cand_summary,
+    budget,
+    *,
+    strata_keys,
+    strata_weights,
+    labeled_summary=None,
+    cand_unit_mat=None,
+    labeled_unit_mat=None,
+    risk_weights=None,
+    alpha=0.50,
+    pca_dim=16,
+    topo_weight=0.25,
+    bandwidth_quantile=0.25,
+    device='cpu',
+):
+    """Quota-protected deterministic PCA-16 Submodular Facility Location across (order, context) strata."""
+    n_cand = len(cand_summary)
+    budget = min(int(budget), n_cand)
+    if budget <= 0:
+        return np.empty(0, dtype=np.int64)
+    if budget == n_cand:
+        return np.arange(n_cand, dtype=np.int64)
+    if strata_keys is None or len(strata_keys) != n_cand or not strata_weights:
+        return trajectory_response_diverse_select(
+            cand_summary, budget,
+            labeled_summary=labeled_summary,
+            cand_unit_mat=cand_unit_mat,
+            labeled_unit_mat=labeled_unit_mat,
+            risk_weights=risk_weights,
+            alpha=alpha, pca_dim=pca_dim, topo_weight=topo_weight,
+            bandwidth_quantile=bandwidth_quantile, device=device,
+        )
+
+    buckets = {}
+    for i, key in enumerate(strata_keys):
+        buckets.setdefault(key, []).append(i)
+    quotas = _allocate_strata_quotas({k: len(v) for k, v in buckets.items()}, strata_weights, budget)
+
+    per_key_lists = {}
+    for key in sorted(buckets.keys()):
+        q = int(quotas.get(key, 0))
+        if q <= 0:
+            continue
+        idxs = np.asarray(buckets[key], dtype=np.int64)
+        if q >= len(idxs):
+            per_key_lists[key] = idxs.tolist()
+            continue
+        sub_unit = cand_unit_mat[idxs] if cand_unit_mat is not None else None
+        sub_risk = np.asarray(risk_weights, dtype=np.float64)[idxs] if risk_weights is not None else None
+        loc_sel = trajectory_response_diverse_select(
+            cand_summary[idxs], q,
+            labeled_summary=labeled_summary,
+            cand_unit_mat=sub_unit,
+            labeled_unit_mat=labeled_unit_mat,
+            risk_weights=sub_risk,
+            alpha=alpha, pca_dim=pca_dim, topo_weight=topo_weight,
+            bandwidth_quantile=bandwidth_quantile, device=device,
+        )
+        per_key_lists[key] = idxs[loc_sel].tolist()
+
+    # Deterministically interleave strata proportionally by (taken + 0.5) / quota so any prefix
+    # preserves exact target strata proportions while retaining greedy Facility Location order inside each stratum.
+    selected_global = []
+    pos = {k: 0 for k in per_key_lists}
+    totals = {k: len(v) for k, v in per_key_lists.items() if len(v) > 0}
+    total_out = sum(totals.values())
+    active_keys = sorted(totals.keys())
+    for _ in range(total_out):
+        best_k = min(
+            (k for k in active_keys if pos[k] < totals[k]),
+            key=lambda k: ((pos[k] + 0.5) / totals[k], k),
+        )
+        selected_global.append(per_key_lists[best_k][pos[best_k]])
+        pos[best_k] += 1
+
+    return np.asarray(selected_global, dtype=np.int64)

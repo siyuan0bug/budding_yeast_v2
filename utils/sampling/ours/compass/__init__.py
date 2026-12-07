@@ -1,7 +1,7 @@
-"""COMPASS v3: Causal Compositional Motif Manifold Discovery & Dual Bifurcation Active Synthesis."""
+"""COMPASS v5: Decoupled-Role Stratified PCA-16 Facility Location & 0-ODE Triangle Epistasis Synthesis."""
 from .controller import CompassConfig, CompassController
 from .manifold import CompositionalManifold, ContextVariable, MotifUnit, SubMode
-from .selection import trajectory_response_diverse_select
+from .selection import stratified_trajectory_diverse_select, trajectory_response_diverse_select
 
 __all__ = [
     'CompassConfig',
@@ -10,5 +10,6 @@ __all__ = [
     'ContextVariable',
     'MotifUnit',
     'SubMode',
+    'stratified_trajectory_diverse_select',
     'trajectory_response_diverse_select',
 ]
