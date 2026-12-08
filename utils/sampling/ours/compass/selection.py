@@ -5,15 +5,15 @@ Maximizes the monotone submodular weighted coverage objective conditioned on alr
     F(S | L) = sum_{j in C} w_j * max_{i in L U S} K(z_j, z_i)
 
 where z_i combines:
-1. Top-r PCA subspace (r=16) of robust-standardized trajectory summaries ([mean, std, max_down, late_std, late_tv]);
+1. Top-r PCA subspace (r=16) of robust-standardized physical trajectory summaries ([mean, std, max_down]);
 2. Compositional motif-unit topology indicators (unit-normalized);
 3. Robust-standardized active parameter / fiber-dosage coordinates (eliminating FNO blind-spot collapse
    when distinct continuous dosages produce similar early-round predictions).
 
 Properties:
-- Pure black-box, closed-form kernel matrix without matrix inversion;
-- Eliminates high-dimensional Euclidean distance concentration via compact PCA-16 projection;
-- Directly reduces local k-NN parameter gaps while giving higher resolution to dynamically active trajectories;
+- Pure submodular coverage without matrix inversion;
+- Eliminates 117-D Euclidean distance concentration via compact PCA-16 dynamical projection;
+- Directly reduces local k-NN parameter gaps while preserving full dynamical-response diversity;
 - Deterministic accelerated lazy-greedy optimization (Minoux 1978) with exact (1 - 1/e)
   submodular optimality guarantee and zero random-draw seed variance.
 """

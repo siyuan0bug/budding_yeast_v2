@@ -1,10 +1,6 @@
-"""Pure Black-Box Single-Model (M=1) Surrogate Scoring for COMPASS.
+"""Pure Black-Box Single-model (M=1) Surrogate Risk & 0-ODE Epistasis Scoring.
 
-Computes three domain-agnostic, equation-free signals from a single forward pass of the
-surrogate operator FNO (zero analytical ODE equations, zero ensemble, zero test labels):
-1. Closed-form Ridge error predictor over [unit-normalized latent, trajectory summary];
-2. Exact 0-ODE compositional epistasis E_epi (non-additive deviation from single-unit basis);
-3. 0-ODE Persistent Dynamical Activity (late-horizon sustained temporal variation across channels).
+Strictly zero analytical ODE equations, zero unseen candidate labels, and zero domain-specific hardcoding.
 """
 import numpy as np
 import torch
@@ -14,47 +10,38 @@ from budding_yeast_v2.utils.sampling.baseline.regression import resolve_criterio
 
 
 @torch.no_grad()
-def trajectory_summary_and_activity(norm_pred):
-    """Domain-agnostic trajectory descriptors and scalar persistent dynamical activity.
+def trajectory_summary_and_jumps(norm_pred):
+    """Domain-agnostic trajectory shape descriptors and generic downward-jump proxy.
 
     Args:
-        norm_pred: Tensor of shape (B, C, T) in frozen-initial normalized coordinates.
+        norm_pred: Tensor of shape (B, C, T) in normalized coordinates.
 
     Returns:
-        summary: np.ndarray of shape (B, 5*C) float32
-            [mean, std, max_down_step, late_std, late_tv] per channel.
-        activity: np.ndarray of shape (B,) float64
-            Dimensionless late-horizon sustained dynamical activity (robust across channels;
-            near zero for flat steady-state trajectories, large for persistent oscillations).
+        summary: np.ndarray of shape (B, 3*C) float32 [mean, std, max_down_step].
+        jump_proxy: np.ndarray of shape (B,) float64 generic macroscopic reset count proxy.
     """
-    t_len = int(norm_pred.shape[-1])
-    t_late = max(1, t_len // 3)
     mean_c = norm_pred.mean(dim=-1)
     std_c = norm_pred.std(dim=-1, unbiased=False)
-    diff = norm_pred[:, :, :-1] - norm_pred[:, :, 1:]
+    diff = norm_pred[:, :, :-1] - norm_pred[:, :, 1:]  # positive on downward reset/drop
     max_down = diff.clamp_min(0.0).amax(dim=-1)
-
-    late = norm_pred[:, :, t_late:]
-    late_std = late.std(dim=-1, unbiased=False)
-    if late.shape[-1] > 1:
-        late_tv = (late[:, :, 1:] - late[:, :, :-1]).abs().mean(dim=-1)
-    else:
-        late_tv = torch.zeros_like(late_std)
-
-    # Channel-median late temporal spread (immune to single-channel blow-ups) + active channel fraction
-    late_std_med = late_std.median(dim=1).values
-    active_frac = (late_std > 0.15).float().mean(dim=1)
-    activity = (late_std_med + 0.5 * active_frac).clamp_min(1e-4)
-
-    summary = torch.cat((mean_c, std_c, max_down, late_std, late_tv), dim=1).cpu().numpy().astype(np.float32)
-    return summary, activity.cpu().numpy().astype(np.float64)
+    sharp = (diff > 0.75).float()
+    onset = sharp.clone()
+    onset[:, :, 1:] = sharp[:, :, 1:] * (1.0 - sharp[:, :, :-1])
+    jump_proxy = onset.sum(dim=(1, 2)) / max(float(norm_pred.shape[1]), 1.0)
+    summary = torch.cat((mean_c, std_c, max_down), dim=1).cpu().numpy().astype(np.float32)
+    return summary, jump_proxy.cpu().numpy().astype(np.float64)
 
 
-def _iter_predictor_latent_batches(predictor, view, sketch_dim):
-    """Yield (start, pred_norm, latent_np) in a single pass when supported."""
+@torch.no_grad()
+def forward_latent_and_summary(predictor, view, sketch_dim=512, *, need_physical=False):
+    """Single-pass forward extracting projected latent features, trajectory summaries, and optional physical preds."""
+    n = len(view.ids)
+    latent_out = np.empty((n, int(sketch_dim)), dtype=np.float32)
+    summary_out = None
+    jump_out = np.empty(n, dtype=np.float64)
+    phys_chunks = [] if need_physical else None
+
     use_single_pass = hasattr(predictor, 'batches_with_latent')
-    first = None
-    iterator = None
     if use_single_pass:
         try:
             iterator = predictor.batches_with_latent(view)
@@ -62,6 +49,8 @@ def _iter_predictor_latent_batches(predictor, view, sketch_dim):
         except (ValueError, AttributeError):
             use_single_pass = False
             first = None
+    else:
+        first = None
 
     if use_single_pass and first is not None:
         def _chain():
@@ -69,95 +58,178 @@ def _iter_predictor_latent_batches(predictor, view, sketch_dim):
             yield from iterator
 
         for start, pred_norm, hidden in _chain():
+            end = start + len(pred_norm)
             raw = hidden.transpose(1, 2).flatten(1)
             key = (True, int(sketch_dim))
             if key not in predictor.sketches:
                 predictor.sketches[key] = gaussian_projection(raw.shape[1], int(sketch_dim), predictor.sketch_seed)
-            yield start, pred_norm, (raw @ predictor.sketches[key]).numpy()
+            latent_out[start:end] = (raw @ predictor.sketches[key]).numpy()
+            sm, jp = trajectory_summary_and_jumps(pred_norm)
+            if summary_out is None:
+                summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
+            summary_out[start:end] = sm
+            jump_out[start:end] = jp
+            if need_physical:
+                phys_chunks.append(predictor.normalization.decode(pred_norm).float().cpu().numpy())
     else:
-        latent_all = predictor.features(view, int(sketch_dim), latent=True)
+        latent_out = predictor.features(view, int(sketch_dim), latent=True)
         for start, pred_norm in predictor.batches(view):
-            yield start, pred_norm, latent_all[start:start + len(pred_norm)]
+            end = start + len(pred_norm)
+            sm, jp = trajectory_summary_and_jumps(pred_norm)
+            if summary_out is None:
+                summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
+            summary_out[start:end] = sm
+            jump_out[start:end] = jp
+            if need_physical:
+                phys_chunks.append(predictor.normalization.decode(pred_norm).float().cpu().numpy())
+
+    if summary_out is None:
+        summary_out = np.empty((0, 0), dtype=np.float32)
+    phys_out = np.concatenate(phys_chunks, axis=0) if (need_physical and phys_chunks) else None
+    return latent_out, summary_out, jump_out, phys_out
 
 
 @torch.no_grad()
-def forward_blackbox_signals(
+def forward_latent_summary_and_epistasis(
     predictor, view, *, cand_topos=None, cand_ctx_keys=None,
     wt_preds=None, delta_preds=None, sketch_dim=512,
 ):
-    """Single-pass black-box forward extracting latent, 5C summary, activity, and 0-ODE E_epi."""
+    """Single-pass forward extracting latent, summary, and exact 0-ODE compositional epistasis E_epi.
+
+    Computes E_epi(u_1..u_k; c) = RMS(F(u_1..u_k; c) - [F(WT; c) + sum_j (F(u_j; c) - F(WT; c))])
+    on the fly inside each batch with zero full-trajectory memory retention.
+    """
     n = len(view.ids)
     latent_out = np.empty((n, int(sketch_dim)), dtype=np.float32)
     summary_out = None
-    activity_out = np.empty(n, dtype=np.float64)
     epi_out = np.zeros(n, dtype=np.float64)
     compute_epi = (
         cand_topos is not None and cand_ctx_keys is not None
         and wt_preds is not None and delta_preds is not None
     )
 
-    for start, pred_norm, lat_np in _iter_predictor_latent_batches(predictor, view, sketch_dim):
-        end = start + len(pred_norm)
-        latent_out[start:end] = lat_np
-        sm, act = trajectory_summary_and_activity(pred_norm)
-        if summary_out is None:
-            summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
-        summary_out[start:end] = sm
-        activity_out[start:end] = act
+    def _accumulate_epi(start, pred_norm):
+        if not compute_epi:
+            return
+        pred_cpu = pred_norm.detach().cpu().float()
+        for j in range(len(pred_cpu)):
+            idx = start + j
+            uids = cand_topos[idx]
+            if len(uids) < 2:
+                continue
+            ck = cand_ctx_keys[idx]
+            y_wt = wt_preds.get(ck)
+            if y_wt is None:
+                continue
+            y_add = y_wt.clone()
+            ok = True
+            for uid in uids:
+                d_u = delta_preds.get((ck, int(uid)))
+                if d_u is None:
+                    ok = False
+                    break
+                y_add.add_(d_u)
+            if ok:
+                epi_out[idx] = float(torch.sqrt(torch.mean((pred_cpu[j] - y_add).square())).item())
 
-        if compute_epi:
-            pred_cpu = pred_norm.detach().cpu().float()
-            for j in range(len(pred_cpu)):
-                idx = start + j
-                uids = cand_topos[idx]
-                if len(uids) < 2:
-                    continue
-                ck = cand_ctx_keys[idx]
-                y_wt = wt_preds.get(ck)
-                if y_wt is None:
-                    continue
-                y_add = y_wt.clone()
-                ok = True
-                for uid in uids:
-                    d_u = delta_preds.get((ck, int(uid)))
-                    if d_u is None:
-                        ok = False
-                        break
-                    y_add.add_(d_u)
-                if ok:
-                    epi_out[idx] = float(torch.sqrt(torch.mean((pred_cpu[j] - y_add).square())).item())
+    use_single_pass = hasattr(predictor, 'batches_with_latent')
+    if use_single_pass:
+        try:
+            iterator = predictor.batches_with_latent(view)
+            first = next(iterator, None)
+        except (ValueError, AttributeError):
+            use_single_pass = False
+            first = None
+    else:
+        first = None
+
+    if use_single_pass and first is not None:
+        def _chain():
+            yield first
+            yield from iterator
+        for start, pred_norm, hidden in _chain():
+            end = start + len(pred_norm)
+            raw = hidden.transpose(1, 2).flatten(1)
+            key = (True, int(sketch_dim))
+            if key not in predictor.sketches:
+                predictor.sketches[key] = gaussian_projection(raw.shape[1], int(sketch_dim), predictor.sketch_seed)
+            latent_out[start:end] = (raw @ predictor.sketches[key]).numpy()
+            sm, _ = trajectory_summary_and_jumps(pred_norm)
+            if summary_out is None:
+                summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
+            summary_out[start:end] = sm
+            _accumulate_epi(start, pred_norm)
+    else:
+        latent_out = predictor.features(view, int(sketch_dim), latent=True)
+        for start, pred_norm in predictor.batches(view):
+            end = start + len(pred_norm)
+            sm, _ = trajectory_summary_and_jumps(pred_norm)
+            if summary_out is None:
+                summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
+            summary_out[start:end] = sm
+            _accumulate_epi(start, pred_norm)
 
     if summary_out is None:
         summary_out = np.empty((0, 0), dtype=np.float32)
-    return latent_out, summary_out, activity_out, epi_out
+    return latent_out, summary_out, epi_out
 
 
 @torch.no_grad()
 def labeled_badcase_metrics(predictor, inputs, truth, sketch_dim=512):
-    """Compute regime-symmetric labeled severity + latent/summary/activity on queried training data."""
+    """Compute regime-symmetric labeled badcase severity + latent/summary features on queried training data."""
     n = len(inputs.ids)
     criterion = resolve_criterion(predictor)
     e_rel = np.empty(n, dtype=np.float64)
     e_mae = np.empty(n, dtype=np.float64)
     latent_out = np.empty((n, int(sketch_dim)), dtype=np.float32)
     summary_out = None
-    activity_out = np.empty(n, dtype=np.float64)
 
-    for start, pred_norm, lat_np in _iter_predictor_latent_batches(predictor, inputs, sketch_dim):
-        end = start + len(pred_norm)
-        latent_out[start:end] = lat_np
-        sm, act = trajectory_summary_and_activity(pred_norm)
-        if summary_out is None:
-            summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
-        summary_out[start:end] = sm
-        activity_out[start:end] = act
+    use_single_pass = hasattr(predictor, 'batches_with_latent')
+    if use_single_pass:
+        try:
+            iterator = predictor.batches_with_latent(inputs)
+            first = next(iterator, None)
+        except (ValueError, AttributeError):
+            use_single_pass = False
+            first = None
+    else:
+        first = None
 
-        target_norm = predictor.normalization.targets(truth[start:end])
-        if criterion is not None:
-            e_rel[start:end] = criterion.per_sample(pred_norm, target_norm).cpu().numpy()
-        else:
-            e_rel[start:end] = torch.linalg.vector_norm((pred_norm - target_norm).flatten(1), dim=1).cpu().numpy()
-        e_mae[start:end] = (pred_norm - target_norm).abs().mean(dim=(1, 2)).cpu().numpy()
+    if use_single_pass and first is not None:
+        def _batches():
+            yield first
+            yield from iterator
+        for start, pred_norm, hidden in _batches():
+            end = start + len(pred_norm)
+            raw = hidden.transpose(1, 2).flatten(1)
+            key = (True, int(sketch_dim))
+            if key not in predictor.sketches:
+                predictor.sketches[key] = gaussian_projection(raw.shape[1], int(sketch_dim), predictor.sketch_seed)
+            latent_out[start:end] = (raw @ predictor.sketches[key]).numpy()
+            sm, _ = trajectory_summary_and_jumps(pred_norm)
+            if summary_out is None:
+                summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
+            summary_out[start:end] = sm
+            target_norm = predictor.normalization.targets(truth[start:end])
+            if criterion is not None:
+                e_rel[start:end] = criterion.per_sample(pred_norm, target_norm).cpu().numpy()
+            else:
+                e_rel[start:end] = torch.linalg.vector_norm((pred_norm - target_norm).flatten(1), dim=1).cpu().numpy()
+            e_mae[start:end] = (pred_norm - target_norm).abs().mean(dim=(1, 2)).cpu().numpy()
+    else:
+        latent_out = predictor.features(inputs, int(sketch_dim), latent=True)
+        for start, pred_norm in predictor.batches(inputs):
+            end = start + len(pred_norm)
+            sm, _ = trajectory_summary_and_jumps(pred_norm)
+            if summary_out is None:
+                summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
+            summary_out[start:end] = sm
+            target_norm = predictor.normalization.targets(truth[start:end])
+            if criterion is not None:
+                e_rel[start:end] = criterion.per_sample(pred_norm, target_norm).cpu().numpy()
+            else:
+                e_rel[start:end] = torch.linalg.vector_norm((pred_norm - target_norm).flatten(1), dim=1).cpu().numpy()
+            e_mae[start:end] = (pred_norm - target_norm).abs().mean(dim=(1, 2)).cpu().numpy()
 
     def _med_norm(arr):
         pos = arr[arr > 0]
@@ -172,7 +244,6 @@ def labeled_badcase_metrics(predictor, inputs, truth, sketch_dim=512):
         e_mae=e_mae,
         latent=latent_out,
         summary=summary_out if summary_out is not None else np.empty((0, 0), dtype=np.float32),
-        activity=activity_out,
     )
 
 
