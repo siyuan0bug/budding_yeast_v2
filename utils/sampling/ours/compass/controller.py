@@ -1,4 +1,4 @@
-"""COMPASS v8: Minimal Pure Black-Box Active Query Synthesis on Causal Compositional Manifolds.
+"""COMPASS v9: Minimal Pure Black-Box Active Query Synthesis on Causal Compositional Manifolds.
 
 Zero candidate pool, zero ensemble (M=1), zero analytical ODE equations, zero domain hardcoding.
 
@@ -7,10 +7,9 @@ Three clean, domain-agnostic modules under matched Track-1 candidate budget (N =
    high-lift composite atomic units, statistical conditional context support P(c, S) = P(c) P(S | c));
 2. Unified Matched-Budget Virtual Pool (75% causal manifold prior + 25% 0-ODE compositional epistasis
    2-way pair & 3-edge C3 triangle clique synthesis, zero wasted forward passes);
-3. Single-Pass Pure Black-Box Utility & Dual-Space Stratified Facility Location combining three equal-weight
-   black-box signals: Ridge error prediction, 0-ODE non-additive epistasis E_epi, and 0-ODE late-horizon
-   Persistent Dynamical Activity (PDA), selected via deterministic Minoux lazy-greedy Facility Location
-   in dual (PCA-16 dynamical + motif topology + robust active parameter) space.
+3. Clean 2-Way Pure Black-Box Dual-Space Selection (50% Unweighted Coverage Backbone [25% prior +
+   25% unweighted Dual-Space FL] + 50% Conditioned Black-Box Targeted FL using equal-weight
+   Ridge * E_epi * Persistent Dynamical Activity).
 """
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -28,11 +27,12 @@ from .selection import stratified_trajectory_diverse_select
 
 @dataclass(frozen=True)
 class CompassConfig:
-    """Minimal configuration for pure black-box COMPASS v8 (5 core algorithm hyperparameters)."""
+    """Minimal configuration for pure black-box 2-way COMPASS v9 (6 core algorithm hyperparameters)."""
     candidate_pool_size: int = 8500     # Protocol-matched virtual pool size (exact parity with Track 1 shard)
+    backbone_fraction: float = 0.50     # Unweighted coverage backbone (half prior, half unweighted Dual-Space FL)
     epistasis_fraction: float = 0.25    # Fraction of virtual pool from 0-ODE compositional epistasis synthesis
-    strata_temper: float = 0.80         # Single tempering exponent P0(k)^gamma * P0(c)^gamma for order & context
-    risk_alpha: float = 0.50            # Risk temperature in submodular Facility Location w_i = r_i^alpha
+    strata_temper: float = 0.75         # Tempering exponent gamma for P0(k)^gamma and P0(c)^gamma * err(c)^0.5
+    risk_alpha: float = 0.50            # Risk temperature in targeted Facility Location w_i = r_i^alpha
     pca_dim: int = 16                   # Compact PCA dynamical trajectory summary dimension
     topo_weight: float = 0.25           # Compositional motif-topology weight in Dual-Space Facility Location
     param_weight: float = 0.35          # Robust active-parameter geometry weight in Dual-Space Facility Location
@@ -73,8 +73,28 @@ def _stratified_median_norm(values, orders, ctx_keys, *, lo=0.33, hi=3.0, min_bu
     return out
 
 
+def _interleave_lists(named_lists):
+    """Deterministically interleave role lists proportionally so any prefix preserves exact role ratios."""
+    active = [(name, items) for name, items in named_lists if len(items) > 0]
+    if not active:
+        return []
+    pos = {name: 0 for name, _ in active}
+    totals = {name: len(items) for name, items in active}
+    total_out = sum(totals.values())
+    lookup = {name: items for name, items in active}
+    out = []
+    for _ in range(total_out):
+        best = min(
+            (name for name, _ in active if pos[name] < totals[name]),
+            key=lambda name: ((pos[name] + 0.5) / totals[name], name),
+        )
+        out.append(lookup[best][pos[best]])
+        pos[best] += 1
+    return out
+
+
 class CompassController:
-    """Minimal pure black-box pool-free active query synthesis controller."""
+    """Minimal pure black-box 2-way pool-free active query synthesis controller."""
 
     def __init__(self, initial_params, seed=42, config=None, device='cpu'):
         self.seed = int(seed)
@@ -106,11 +126,6 @@ class CompassController:
             return np.empty((0, len(self._active_cols)), dtype=np.float64)
         return arr[:, self._active_cols]
 
-    def _ctx_key_from_map(self, ctx_idx_map):
-        if not self.manifold.context_vars:
-            return ()
-        return tuple(int(ctx_idx_map[cv.col]) for cv in self.manifold.context_vars)
-
     def _ctx_key_from_row(self, p_vec):
         if not self.manifold.context_vars:
             return ()
@@ -120,12 +135,11 @@ class CompassController:
     def _ctx_map_from_key(self, ck):
         return {cv.col: int(ck[i]) for i, cv in enumerate(self.manifold.context_vars)}
 
-    def _tempered_distributions(self):
-        """Compute tempered order and context target distributions P0(k)^gamma and P0(c)^gamma."""
+    def _tempered_distributions(self, labeled_params, labeled_severity):
+        """Compute tempered order P0(k)^gamma and residual-aware context P0(c)^gamma * err(c)^0.5."""
         m = self.manifold
         gamma = float(self.config.strata_temper)
 
-        # Tempered order distribution over k in 1..max_order
         max_k = max(1, int(m.max_order))
         raw_k = np.array([float(m.order_probs.get(k, 0.0)) for k in range(1, max_k + 1)], dtype=np.float64)
         if raw_k.sum() <= 0:
@@ -135,13 +149,22 @@ class CompassController:
         t_k = t_k / t_k.sum()
         order_probs = {k: float(t_k[k - 1]) for k in range(1, max_k + 1)}
 
-        # Tempered context distribution per context variable
         ctx_probs = {}
+        sev = np.asarray(labeled_severity, dtype=np.float64)
+        g_sev = max(float(np.mean(sev)), 1e-6) if len(sev) else 1.0
         for cv in m.context_vars:
             p0_c = np.maximum(np.asarray(cv.probs, dtype=np.float64), 1e-4)
             p0_c = p0_c / p0_c.sum()
-            t_c = np.power(p0_c, gamma)
-            ctx_probs[cv.col] = t_c / t_c.sum()
+            err_c = np.ones(len(cv.values), dtype=np.float64)
+            if len(labeled_params) == len(sev) and len(sev) > 0:
+                col_v = np.asarray(labeled_params[:, cv.col], dtype=np.float64)
+                c_idx = np.argmin(np.abs(col_v[:, None] - cv.values[None, :]), axis=1)
+                for j in range(len(cv.values)):
+                    mk = (c_idx == j)
+                    if int(mk.sum()) >= 16:
+                        err_c[j] = float(np.clip(np.mean(sev[mk]) / g_sev, 0.5, 2.0))
+            w_c = np.power(p0_c, gamma) * np.sqrt(err_c)
+            ctx_probs[cv.col] = w_c / max(float(w_c.sum()), 1e-12)
         return order_probs, ctx_probs
 
     def _strata_weights(self, strata_keys, order_probs, ctx_probs):
@@ -169,20 +192,21 @@ class CompassController:
             )[1]
             for row in params_mat
         ]
-        return PoolInputs(np.arange(len(params_mat), dtype=np.int64), np.asarray(params_mat, dtype=np.float32), np.asarray(inits, dtype=np.float32))
+        return PoolInputs(
+            np.arange(len(params_mat), dtype=np.int64),
+            np.asarray(params_mat, dtype=np.float32),
+            np.asarray(inits, dtype=np.float32),
+        )
 
     def _build_single_unit_basis(self, predictor, domain):
-        """Compute 0-ODE baseline F(c, empty) and single-unit shifts Delta F(u; c) (~165 forward passes)."""
+        """Compute 0-ODE baseline F(c, empty) and single-unit shifts Delta F(u; c) (~140 forward passes)."""
         m = self.manifold
         if not m.is_sparse or not m.units:
             return {}, {}, 0
 
         ctx_keys = [()]
         if m.context_vars:
-            ctx_keys = []
-            grids = [range(len(cv.values)) for cv in m.context_vars]
-            for combo in np.ndindex(*[len(g) for g in grids]):
-                ctx_keys.append(tuple(int(x) for x in combo))
+            ctx_keys = [tuple(int(x) for x in c) for c in np.ndindex(*[len(cv.values) for cv in m.context_vars])]
 
         rows = []
         meta = []
@@ -223,7 +247,6 @@ class CompassController:
         p0_u = np.maximum(m.unit_prior, 1e-4)
         p0_u = p0_u / p0_u.sum()
 
-        # Enumerate compatible pairs per context weighted by sqrt(p0_a * p0_b) / sqrt(1 + labeled_count)
         ctx_keys = [()]
         if m.context_vars:
             ctx_keys = [tuple(int(x) for x in c) for c in np.ndindex(*[len(cv.values) for cv in m.context_vars])]
@@ -268,7 +291,6 @@ class CompassController:
         if n_triples <= 0 or m.max_order < 3 or len(scored_topos) == 0:
             return np.empty((0, m.param_dim), dtype=np.float64), 0.0
 
-        # Normalize k=2 epistasis and dynamical activity so flat blow-ups cannot hijack the triangle graph
         k2_idx = [i for i, t in enumerate(scored_topos) if len(t) == 2]
         if len(k2_idx) < 3:
             return np.empty((0, m.param_dim), dtype=np.float64), 0.0
@@ -278,7 +300,6 @@ class CompassController:
         epi_med = max(float(np.median(k2_epi[k2_epi > 1e-8])) if np.any(k2_epi > 1e-8) else 1.0, 1e-8)
         act_med = max(float(np.median(k2_act[k2_act > 1e-8])) if np.any(k2_act > 1e-8) else 1.0, 1e-8)
 
-        # Build sparse adjacency of scored 2-way edges per context
         edge_scores = {}
         for pos, i in enumerate(k2_idx):
             ua, ub = scored_topos[i]
@@ -299,15 +320,13 @@ class CompassController:
         p0_u = np.maximum(m.unit_prior, 1e-4)
         p0_u = p0_u / p0_u.sum()
 
-        # Enumerate 3-edge triangles C3(a, b, c) = (s_ab * s_ac * s_bc)^(1/3) with gentle prevalence & novelty balance
         cliques = []
         for ck, adj in by_ctx_adj.items():
             nodes = sorted(adj.keys())
             for ia in range(len(nodes)):
                 a = nodes[ia]
                 nbrs_a = adj[a]
-                higher_a = [b for b in nbrs_a if b > a]
-                higher_a.sort()
+                higher_a = sorted(b for b in nbrs_a if b > a)
                 for ib in range(len(higher_a)):
                     b = higher_a[ib]
                     nbrs_b = adj.get(b, {})
@@ -332,7 +351,6 @@ class CompassController:
         top_k = cliques[:max(int(n_triples) * 2, 128)]
         mean_c3 = float(np.mean([x[1] for x in top_k[:min(len(top_k), int(n_triples))]]))
 
-        # Sample n_triples proportionally to score (with deterministic coverage of top unique cliques first)
         rows = []
         n_det = min(len(top_k), int(n_triples) // 2)
         for j in range(n_det):
@@ -377,7 +395,7 @@ class CompassController:
         return cands, sigs, u_acc
 
     def plan_round(self, inputs, truth, predictor, domain, budget):
-        """Plan one round of queries via pure black-box 8,500-candidate synthesis + Dual-Space Facility Location."""
+        """Plan one round via pure black-box 8,500-candidate synthesis + 2-Way (Backbone / Targeted) Dual-Space FL."""
         self.cycles += 1
         cfg = self.config
         budget = int(budget)
@@ -387,7 +405,7 @@ class CompassController:
         m = self.manifold
         is_sparse = bool(m.is_sparse and len(m.units) > 0)
 
-        # 1. Single-pass labeled cohort feedback (pure black-box: zero ODE equations)
+        # 1. Single-pass labeled cohort feedback (100% pure black-box: zero ODE equations)
         labeled_info = labeled_badcase_metrics(predictor, inputs, truth, sketch_dim=sketch_dim)
         labeled_summary = labeled_info['summary']
         labeled_param_mat = self._active_params(inputs.params)
@@ -411,9 +429,11 @@ class CompassController:
         n_prior_cands = 0
         n_pair_cands = 0
         n_triple_cands = 0
+        ctx_diag = {}
 
         if is_sparse:
-            order_probs, ctx_probs = self._tempered_distributions()
+            order_probs, ctx_probs = self._tempered_distributions(inputs.params, labeled_info['severity'])
+            ctx_diag = {str(col): [round(float(x), 3) for x in probs] for col, probs in ctx_probs.items()}
             wt_preds, delta_preds, basis_evals = self._build_single_unit_basis(predictor, domain)
 
             n_epi_budget = int(round(pool_target * float(cfg.epistasis_fraction)))
@@ -422,17 +442,17 @@ class CompassController:
             n_triples_budget = max(0, n_epi_budget - n_pairs_budget) if m.max_order >= 3 else 0
 
             # 2A. Causal Manifold Prior proposals (75%) with guaranteed fresh k=1 supply
-            p_prior = m.sample_prior_params(
-                n_prior_budget, self.rng, order_probs=order_probs,
+            n_k1_extra = max(8, int(round(plan_total * order_probs.get(1, 0.025) * 2.5)))
+            p_prior_main = m.sample_prior_params(
+                max(1, n_prior_budget - n_k1_extra), self.rng, order_probs=order_probs,
                 balanced_context=True, ctx_probs_override=ctx_probs,
             )
-            # Ensure ample unique k=1 fiber/discrete candidates even in late rounds
-            n_k1_extra = max(8, int(round(plan_total * order_probs.get(1, 0.02) * 2.5)))
             p_k1 = m.sample_prior_params(
                 n_k1_extra, self.rng, order_probs={1: 1.0},
                 balanced_context=True, ctx_probs_override=ctx_probs,
             )
-            p_prior = np.vstack((p_prior[:max(1, n_prior_budget - n_k1_extra)], p_k1))
+            p_prior = np.vstack((p_prior_main, p_k1))
+            self.rng.shuffle(p_prior)
 
             # 2B1. Prevalence-calibrated 0-ODE k=2 pair proposals (part of 25% epistasis budget)
             p_pairs = self._propose_epistasis_pairs(n_pairs_budget, ctx_probs, labeled_pair_counts)
@@ -498,7 +518,6 @@ class CompassController:
                 all_p, all_unit, all_topos, all_ctx = p_ab, unit_ab, topos_ab, ctx_ab
                 all_lat, all_sum, all_act, all_epi = lat_ab, sum_ab, act_ab, epi_ab
 
-            # Safety refill if tiny synthetic test pool had heavy dedup
             if len(all_cands) < plan_total:
                 need = plan_total - len(all_cands) + 16
                 ec, es, eu = domain.sample_prior_candidates(need, rng=self.rng, tag='compass_refill')
@@ -553,8 +572,9 @@ class CompassController:
                 predictor, self._prepare_pool_view(all_p, domain), sketch_dim=sketch_dim,
             )
 
-        # 3. Unified pure black-box risk score: equal geometric fusion of Ridge x E_epi x Activity
+        # 3. Unified pure black-box risk score: equal geometric fusion Ridge x E_epi x Activity
         n_pool = len(all_cands)
+        all_param = self._active_params(all_p)
         ridge_raw, ridge_r2 = fit_and_predict_ridge_risk(
             labeled_info['latent'], labeled_info['summary'], labeled_info['severity'],
             all_lat, all_sum,
@@ -567,36 +587,116 @@ class CompassController:
         r_act = _stratified_median_norm(all_act, all_orders, all_ctx, lo=0.33, hi=3.0)
         unified_risk = r_ridge * r_epi * r_act
 
-        # 4. Single deterministic Dual-Space Stratified Facility Location call (zero Stage-1 truncation)
-        sel_idx = stratified_trajectory_diverse_select(
-            all_sum, min(plan_total, n_pool),
-            strata_keys=strata_keys,
-            strata_weights=strata_weights,
-            labeled_summary=labeled_summary,
-            cand_unit_mat=all_unit,
-            labeled_unit_mat=labeled_unit_mat,
-            cand_param_mat=self._active_params(all_p),
-            labeled_param_mat=labeled_param_mat,
-            risk_weights=unified_risk,
-            alpha=float(cfg.risk_alpha),
-            pca_dim=int(cfg.pca_dim),
-            topo_weight=float(cfg.topo_weight),
-            param_weight=float(cfg.param_weight),
-            bandwidth_quantile=float(cfg.bandwidth_quantile),
-            device=self.device,
-        )
+        # 4. Clean 2-Way Selection inside the SAME unified 8,500 pool:
+        #    - Half 1 (50%): Unweighted Coverage Backbone (25% pure prior + 25% unweighted Dual-Space FL)
+        #    - Half 2 (50%): Conditioned Black-Box Targeted FL (Ridge x E_epi x Activity) on remaining pool
+        target_total = min(plan_total, n_pool)
+        n_back = min(target_total, int(round(target_total * float(cfg.backbone_fraction))))
+        n_back_prior = min(n_back, n_prior_cands, n_back // 2)
+        n_back_spread = max(0, n_back - n_back_prior)
+        n_targeted = max(0, target_total - n_back_prior - n_back_spread)
 
-        self.planned = [(all_cands[int(i)], all_sigs[int(i)], all_tags[int(i)]) for i in sel_idx]
+        used = np.zeros(n_pool, dtype=bool)
 
-        # Compact diagnostics on the actual [:budget] prefix
-        sel_prefix = sel_idx[:min(budget, len(sel_idx))]
-        l0_vals = [int(is_perturbed(all_p[int(i)], m.wt).sum()) for i in sel_prefix]
-        tag_counts = Counter(all_tags[int(i)] for i in sel_prefix)
-        unit_orders = [int(all_orders[int(i)]) for i in sel_prefix] if all_orders is not None else []
-        ctx_counts = Counter(str(all_ctx[int(i)]) for i in sel_prefix) if all_ctx is not None else Counter()
+        # 4A. Backbone Part 1 (25%): Exact prevalence-faithful causal manifold prior draws (stratified quota)
+        prior_pool_idx = np.arange(n_prior_cands, dtype=np.int64)
+        back_prior_idx = np.empty(0, dtype=np.int64)
+        if n_back_prior > 0 and len(prior_pool_idx) > 0:
+            if strata_keys is not None and strata_weights:
+                # Stratified prefix draw preserving exact target order/context ratios with zero risk bias
+                from .selection import _allocate_strata_quotas
+                pr_buckets = {}
+                for gi in prior_pool_idx:
+                    pr_buckets.setdefault(strata_keys[int(gi)], []).append(int(gi))
+                pr_quotas = _allocate_strata_quotas({k: len(v) for k, v in pr_buckets.items()}, strata_weights, n_back_prior)
+                pr_lists = [(k, pr_buckets[k][:pr_quotas[k]]) for k in sorted(pr_quotas) if pr_quotas[k] > 0]
+                back_prior_idx = np.asarray(_interleave_lists(pr_lists), dtype=np.int64)
+            else:
+                back_prior_idx = prior_pool_idx[:n_back_prior]
+            used[back_prior_idx] = True
+
+        # Condition labeled set L_1 = L U BackbonePrior
+        def _append_cond(base_s, base_u, base_p, idxs):
+            if len(idxs) == 0:
+                return base_s, base_u, base_p
+            ns = np.vstack((base_s, all_sum[idxs])) if len(base_s) else all_sum[idxs]
+            np_ = np.vstack((base_p, all_param[idxs])) if len(base_p) else all_param[idxs]
+            nu = (
+                np.vstack((base_u, all_unit[idxs]))
+                if (base_u is not None and all_unit is not None) else None
+            )
+            return ns, nu, np_
+
+        cond_sum, cond_unit, cond_param = _append_cond(labeled_summary, labeled_unit_mat, labeled_param_mat, back_prior_idx)
+
+        # 4B. Backbone Part 2 (25%): Unweighted Dual-Space Stratified FL over remaining prior candidates
+        back_spread_idx = np.empty(0, dtype=np.int64)
+        rem_prior_idx = prior_pool_idx[~used[prior_pool_idx]]
+        if n_back_spread > 0 and len(rem_prior_idx) > 0:
+            loc_sp = stratified_trajectory_diverse_select(
+                all_sum[rem_prior_idx], min(n_back_spread, len(rem_prior_idx)),
+                strata_keys=([strata_keys[int(i)] for i in rem_prior_idx] if strata_keys is not None else None),
+                strata_weights=strata_weights,
+                labeled_summary=cond_sum,
+                cand_unit_mat=(all_unit[rem_prior_idx] if all_unit is not None else None),
+                labeled_unit_mat=cond_unit,
+                cand_param_mat=all_param[rem_prior_idx],
+                labeled_param_mat=cond_param,
+                risk_weights=None,
+                pca_dim=int(cfg.pca_dim),
+                topo_weight=float(cfg.topo_weight),
+                param_weight=float(cfg.param_weight),
+                bandwidth_quantile=float(cfg.bandwidth_quantile),
+                device=self.device,
+            )
+            back_spread_idx = rem_prior_idx[loc_sp]
+            used[back_spread_idx] = True
+            cond_sum, cond_unit, cond_param = _append_cond(cond_sum, cond_unit, cond_param, back_spread_idx)
+
+        # 4C. Targeted Half (50%): Conditioned Black-Box Risk-Weighted Dual-Space FL over all remaining candidates
+        rem_all_idx = np.flatnonzero(~used)
+        n_need_targeted = min(len(rem_all_idx), target_total - len(back_prior_idx) - len(back_spread_idx))
+        targeted_idx = np.empty(0, dtype=np.int64)
+        if n_need_targeted > 0:
+            loc_tg = stratified_trajectory_diverse_select(
+                all_sum[rem_all_idx], n_need_targeted,
+                strata_keys=([strata_keys[int(i)] for i in rem_all_idx] if strata_keys is not None else None),
+                strata_weights=strata_weights,
+                labeled_summary=cond_sum,
+                cand_unit_mat=(all_unit[rem_all_idx] if all_unit is not None else None),
+                labeled_unit_mat=cond_unit,
+                cand_param_mat=all_param[rem_all_idx],
+                labeled_param_mat=cond_param,
+                risk_weights=unified_risk[rem_all_idx],
+                alpha=float(cfg.risk_alpha),
+                pca_dim=int(cfg.pca_dim),
+                topo_weight=float(cfg.topo_weight),
+                param_weight=float(cfg.param_weight),
+                bandwidth_quantile=float(cfg.bandwidth_quantile),
+                device=self.device,
+            )
+            targeted_idx = rem_all_idx[loc_tg]
+
+        # 5. Proportionally interleave Backbone (25% + 25%) and Targeted (50%) so [:budget] preserves exact 50/50 split
+        list_bp = [(int(i), 'backbone_prior') for i in back_prior_idx]
+        list_bs = [(int(i), 'backbone_spread') for i in back_spread_idx]
+        list_tg = [(int(i), f'targeted_{all_tags[int(i)]}') for i in targeted_idx]
+        interleaved = _interleave_lists([
+            ('backbone_prior', list_bp),
+            ('backbone_spread', list_bs),
+            ('targeted', list_tg),
+        ])
+
+        self.planned = [(all_cands[gi], all_sigs[gi], role_tag) for gi, role_tag in interleaved]
+
+        sel_prefix = [gi for gi, _ in interleaved[:min(budget, len(interleaved))]]
+        tag_counts = Counter(role_tag for _, role_tag in interleaved[:min(budget, len(interleaved))])
+        l0_vals = [int(is_perturbed(all_p[gi], m.wt).sum()) for gi in sel_prefix]
+        unit_orders = [int(all_orders[gi]) for gi in sel_prefix] if all_orders is not None else []
+        ctx_counts = Counter(str(all_ctx[gi]) for gi in sel_prefix) if all_ctx is not None else Counter()
 
         self.last_diagnostics = dict(
-            version='compass_v8_blackbox',
+            version='compass_v9_blackbox_2way',
             cycle=int(self.cycles),
             manifold=m.summary(),
             candidate_pool_evaluated=int(n_pool),
@@ -607,6 +707,7 @@ class CompassController:
             selected_prefix_tags=dict(tag_counts),
             planned_unit_orders=dict(sorted(Counter(unit_orders).items())) if unit_orders else {},
             planned_context_counts=dict(sorted(ctx_counts.items())) if ctx_counts else {},
+            adaptive_context_probs=ctx_diag,
             mean_planned_l0=float(np.mean(l0_vals)) if l0_vals else 0.0,
             ridge_log_severity_r2=float(ridge_r2),
             triangle_clique_mean_score=round(float(mean_c3), 3),
