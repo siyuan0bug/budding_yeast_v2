@@ -1,4 +1,4 @@
-"""COMPASS v6-BB: Pure Black-Box Ablation of COMPASS v6 (zero analytical ODE equations)."""
+"""COMPASS v6-BB-noC: Pure Black-Box Ablation of COMPASS v6 without analytical ODE residuals or cliff sweeps."""
 from .controller import CompassConfig, CompassController
 from .manifold import CompositionalManifold, ContextVariable, MotifUnit, SubMode
 from .selection import stratified_trajectory_diverse_select, trajectory_response_diverse_select

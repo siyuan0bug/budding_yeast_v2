@@ -10,36 +10,28 @@ from budding_yeast_v2.utils.sampling.baseline.regression import resolve_criterio
 
 
 @torch.no_grad()
-def trajectory_summary_and_jumps(norm_pred):
-    """Domain-agnostic trajectory shape descriptors and generic downward-jump proxy.
+def trajectory_summary(norm_pred):
+    """Domain-agnostic trajectory shape descriptors [mean, std, max_down_step].
 
     Args:
         norm_pred: Tensor of shape (B, C, T) in normalized coordinates.
 
     Returns:
-        summary: np.ndarray of shape (B, 3*C) float32 [mean, std, max_down_step].
-        jump_proxy: np.ndarray of shape (B,) float64 generic macroscopic reset count proxy.
+        summary: np.ndarray of shape (B, 3*C) float32.
     """
     mean_c = norm_pred.mean(dim=-1)
     std_c = norm_pred.std(dim=-1, unbiased=False)
-    diff = norm_pred[:, :, :-1] - norm_pred[:, :, 1:]  # positive on downward reset/drop
+    diff = norm_pred[:, :, :-1] - norm_pred[:, :, 1:]
     max_down = diff.clamp_min(0.0).amax(dim=-1)
-    sharp = (diff > 0.75).float()
-    onset = sharp.clone()
-    onset[:, :, 1:] = sharp[:, :, 1:] * (1.0 - sharp[:, :, :-1])
-    jump_proxy = onset.sum(dim=(1, 2)) / max(float(norm_pred.shape[1]), 1.0)
-    summary = torch.cat((mean_c, std_c, max_down), dim=1).cpu().numpy().astype(np.float32)
-    return summary, jump_proxy.cpu().numpy().astype(np.float64)
+    return torch.cat((mean_c, std_c, max_down), dim=1).cpu().numpy().astype(np.float32)
 
 
 @torch.no_grad()
-def forward_latent_and_summary(predictor, view, sketch_dim=512, *, need_physical=False):
-    """Single-pass forward extracting projected latent features, trajectory summaries, and optional physical preds."""
+def forward_latent_and_summary(predictor, view, sketch_dim=512):
+    """Single-pass forward extracting projected latent features and trajectory summaries."""
     n = len(view.ids)
     latent_out = np.empty((n, int(sketch_dim)), dtype=np.float32)
     summary_out = None
-    jump_out = np.empty(n, dtype=np.float64)
-    phys_chunks = [] if need_physical else None
 
     use_single_pass = hasattr(predictor, 'batches_with_latent')
     if use_single_pass:
@@ -64,29 +56,22 @@ def forward_latent_and_summary(predictor, view, sketch_dim=512, *, need_physical
             if key not in predictor.sketches:
                 predictor.sketches[key] = gaussian_projection(raw.shape[1], int(sketch_dim), predictor.sketch_seed)
             latent_out[start:end] = (raw @ predictor.sketches[key]).numpy()
-            sm, jp = trajectory_summary_and_jumps(pred_norm)
+            sm = trajectory_summary(pred_norm)
             if summary_out is None:
                 summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
             summary_out[start:end] = sm
-            jump_out[start:end] = jp
-            if need_physical:
-                phys_chunks.append(predictor.normalization.decode(pred_norm).float().cpu().numpy())
     else:
         latent_out = predictor.features(view, int(sketch_dim), latent=True)
         for start, pred_norm in predictor.batches(view):
             end = start + len(pred_norm)
-            sm, jp = trajectory_summary_and_jumps(pred_norm)
+            sm = trajectory_summary(pred_norm)
             if summary_out is None:
                 summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
             summary_out[start:end] = sm
-            jump_out[start:end] = jp
-            if need_physical:
-                phys_chunks.append(predictor.normalization.decode(pred_norm).float().cpu().numpy())
 
     if summary_out is None:
         summary_out = np.empty((0, 0), dtype=np.float32)
-    phys_out = np.concatenate(phys_chunks, axis=0) if (need_physical and phys_chunks) else None
-    return latent_out, summary_out, jump_out, phys_out
+    return latent_out, summary_out
 
 
 @torch.no_grad()
@@ -154,7 +139,7 @@ def forward_latent_summary_and_epistasis(
             if key not in predictor.sketches:
                 predictor.sketches[key] = gaussian_projection(raw.shape[1], int(sketch_dim), predictor.sketch_seed)
             latent_out[start:end] = (raw @ predictor.sketches[key]).numpy()
-            sm, _ = trajectory_summary_and_jumps(pred_norm)
+            sm = trajectory_summary(pred_norm)
             if summary_out is None:
                 summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
             summary_out[start:end] = sm
@@ -163,7 +148,7 @@ def forward_latent_summary_and_epistasis(
         latent_out = predictor.features(view, int(sketch_dim), latent=True)
         for start, pred_norm in predictor.batches(view):
             end = start + len(pred_norm)
-            sm, _ = trajectory_summary_and_jumps(pred_norm)
+            sm = trajectory_summary(pred_norm)
             if summary_out is None:
                 summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
             summary_out[start:end] = sm
@@ -206,7 +191,7 @@ def labeled_badcase_metrics(predictor, inputs, truth, sketch_dim=512):
             if key not in predictor.sketches:
                 predictor.sketches[key] = gaussian_projection(raw.shape[1], int(sketch_dim), predictor.sketch_seed)
             latent_out[start:end] = (raw @ predictor.sketches[key]).numpy()
-            sm, _ = trajectory_summary_and_jumps(pred_norm)
+            sm = trajectory_summary(pred_norm)
             if summary_out is None:
                 summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
             summary_out[start:end] = sm
@@ -220,7 +205,7 @@ def labeled_badcase_metrics(predictor, inputs, truth, sketch_dim=512):
         latent_out = predictor.features(inputs, int(sketch_dim), latent=True)
         for start, pred_norm in predictor.batches(inputs):
             end = start + len(pred_norm)
-            sm, _ = trajectory_summary_and_jumps(pred_norm)
+            sm = trajectory_summary(pred_norm)
             if summary_out is None:
                 summary_out = np.empty((n, sm.shape[1]), dtype=np.float32)
             summary_out[start:end] = sm
