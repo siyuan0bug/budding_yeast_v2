@@ -1138,3 +1138,24 @@ R32 批实验准备：后续共同轮式实验采用精简结果布局，逐名�
     - **`bVRMSE = 0.2601 ± 0.0008`**（`0.2597 / 0.2594 / 0.2613`，方差极紧 `±0.0008`！反超白盒 `v6 0.2649 (-0.0048)`、大幅击败 `lev_ll 0.2781 (-6.5%)` 与全部 Track 2 基线 `+8.8% ~ +21.9%`），`MSE = 34.34`（胜 `random 37.29 -7.9%` 与 `clustering_sens 36.33`）、`MAE = 0.1466`（胜 `random 0.1467` 与 `lev_ll 0.1597 -8.2%`）、`Corr = 0.9313`（胜 `random 0.9271`、`vessal 0.9284`、`lev_ll 0.9288`）；距 `random` 的 `Synth bVRMSE` 差距收窄至仅 `0.0066`！
   - **机理洞察**：砍掉 `RelPRE`、砍掉 `Stream C`、删去 Stage-1 截断漏斗并把过大的 `9×` 候选池压缩到 `~2.8×` 反而同时把 `Real bVRMSE / Real MSE / Real MAE / Synth bVRMSE` 全面推上新台阶——证明**极简去冗余 + 消除过度挖掘噪声**本身就是显著正向增益。至此，COMPASS-Clean 8.5k 一次性满足全部 5 项顶会发表标准，可直接锁定为论文主方法！
   - 状态与日志：[compass_clean8500_gpu023_status.json](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/compass_clean8500_gpu023_status.json)、[compass_clean8500_gpu023.log](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/logs/compass_clean8500_gpu023.log)。
+
+---
+
+## R35：0-ODE 交互分数归属置换检验（Step B + Step 5 两端置换，**3/3 通过事前门槛 `+0.003`**，2026-12-09，commit `402671b`）
+
+- **实验定位与机制设计（Astra 方案 + 实施更新口径，详见 [R35_proposal.md](handoff/R35_proposal.md) 与 [R35_report.md](handoff/R35_report.md)）**：
+  - 检验核心可证伪假设：在完整保留 Ridge、先验、覆盖、分数分布与相同 `≤8,500` 候选前向/30k ODE 预算的前提下，把 0-ODE 交互分数分配给正确的组合边与高阶候选，是否端到端优于分布完全相同的随机分配。
+  - 精确控制变量实现（`commit 402671b`，默认关闭，关闭时 OFF 逐位一致；`pytest tests/test_compass_synthesis.py` `7 passed`）：
+    1. **Step B**：同上下文 `c` 内按稳定无向边序独立置换原始二元交互分数（保留精确多重集 `max_abs_diff = 0.0`），一致传给排序、`epi2_norm_map`、$C_3$ 三角团与 `g_boost`；
+    2. **Step 5**：同轮、同上下文、同阶数（`k≥2`）分层内独立置换 `g_epi_norm`，保留 Ridge、`0.65/0.35` 指数与全部其他权重；新增 SHA256 派生随机流不触碰 `self.rng`。
+- **冻结态四组合诊断（`seed 42` Round 1 起点，同固定随机流）**：
+  - `perm_stepB_only` 将 Top-240 二元边重合率降至 `17.08%`、Top-1,200 团降至 `7.42%`、最终 Guided 入选重合率降至 `35.44%`、入选 $k\ge 2$ 真实未置换 $E_{\text{epi}}$ 均值降 `-20.4%`（`1.3185 → 1.0495`）；
+  - `perm_step5_only` 仅改变 `8.96%` Guided 入选（重合率 `91.04%`，真实交互 `-2.3%`）；`perm_both_r35` 将 Guided 换掉 `65.28%`（重合率 `34.72%`，拓扑 Jaccard `0.2606`）、真实交互压低 `-22.4%`（`1.3185 → 1.0229`），确认干预充分、绝无“未传到提案”假阴性。
+- **正式三种子配对结果（2026-12-09 16:30–19:29，GPUs 0 / 1 / 3，`workers = 16`，耗时 `130.6–173.9m`，3/3 `rc=0`，`75,000/75,000` ODE 0 失败，`sources_unchanged = True`，每轮前向均 `7,914 / max 8,086 ≤ 8,500`）**：
+  - **事前门槛判定：通过（PASS）**——`real_mutants (126)` 上配对差值 $d_s = L_{\text{置换}, s} - L_{\text{完整}, s}$ 为 **`+0.00540 / +0.00353 / +0.00211`**，三配对种子全正且均值 **`+0.00368`**（`sd(ddof=1) = 0.00165`，超过事前 `+0.00300` 阈值）：
+    - **Real Mutants (126)**：`R34l full = 0.2444 ± 0.0051` vs `R35 perm_both = 0.2481 ± 0.0060`；**Real MSE `1.1304 → 1.7885 (+58.2%)`**、**Real MAE `0.0844 → 0.0908 (+7.6%)`**、`Real Corr 0.9694 → 0.9658`、`Own Worst-20 0.6355 → 0.6424 (3/3 变差)`。相对 `lev_ll (0.2519)` 的 `+0.0075` 优势中，约 **51% (`0.2519→0.2481`)** 来自流形/50-50 FL/Ridge 骨架，约 **49% (`0.2481→0.2444`)** 来自正确的 0-ODE 交互分数归属。
+    - **Synth Test (5,000)**：`bVRMSE` 存在微小权衡（`0.2601 → 0.2590`, `d = -0.00108`），但完整版在 `Synth MSE (34.34 vs 41.18)`、`MAE (0.1466 vs 0.1515)` 与 `Corr (0.9313 vs 0.9290, 3/3 胜)` 上仍全面占优。
+  - **关键机制短板（指向下一轮创新升级）**：
+    - 逐株胜率接近对半（`62/126 = 49.2%` 胜，`64/126` 负，`0` 平；3/3 一致胜 `26/126 vs 16/126`）；在事前锁定 `R34l Worst-20` 上 `0.6192 vs 0.5965 (-0.0227)`（在外部无偏 `random-locked Worst-20` 上 `0.5813 vs 0.5745, -0.0068`）。
+    - 9 株强上位性多模块株大胜（`#20 +0.3129`、`#102 +0.1804`、`#23 +0.1761`、`#59 +0.1220`、`#101 +0.1208`，合计 `+1.2378`），但 9 株困难株反输（`#52 -0.1360`、`#54 -0.1275`、`#117 -0.1240`、`#105 -0.0952`、`#15 -0.0842`，合计 `-0.8396`）——暴露出裸用“代理预测交互幅值”会混淆“已学好的强交互”与“未学好/假加性盲区”。报告已通过 [R35_report.md](handoff/R35_report.md) 交回 Astra 规划下一轮核心获取函数创新。
+  - 状态与日志：[r35_perm_both_gpu013_status.json](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/r35_perm_both_gpu013_status.json)、[r35_perm_both_gpu013.log](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/logs/r35_perm_both_gpu013.log)。

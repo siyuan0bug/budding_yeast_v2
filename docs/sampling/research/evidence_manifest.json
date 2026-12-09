@@ -3,21 +3,81 @@
   "verified_at": "2026-12-01T16:30:21+08:00",
   "scope": "Cited evidence document snapshots; SHA256 records file identity, not scientific validity. Training/simulation activity is recorded per experiment.",
   "evidence": [
-    {"path": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/plan.json", "bytes": 128376, "sha256": "d1a567f8e2083a3d72d53bae7ccafd4509b3bf97545f74a675a97a236088a061"},
-    {"path": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/preflight_summary.json", "bytes": 1654, "sha256": "ae96f16eea15aa43c19add01c76947043e362a17479a07ead98e3eb4f1e7b1f0"},
-    {"path": "/data/zsy/budding_yeast/experiments/budding_sampling/summary/r32_power_30k/metrics.csv", "bytes": 14309, "sha256": "d1a9976ce91c297059b6dc4bf48596701bd9c247bff3c70a690f9f5b3bf4feb7"},
-    {"path": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/power_30k_design_r32/manifest.json", "bytes": 1297, "sha256": "f6154b7427551ce9a5b30603356b450c872df5336f0ef0bec48e779f69da1df3"},
-    {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/r31_baseline_fidelity_20261203/pool.log", "bytes": 7498, "sha256": "36b80dccee571fc790f4deb4d43856ba248f5973b7b8ed0f7813f100b3f046b9"},
-    {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/r31_baseline_fidelity_20261203/core.log", "bytes": 19363, "sha256": "ac29a26ff75be069086b6cd4d66b1936ad59445f11f4edcea92c2f0e9dc6873d"},
-    {"path": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/power42_reset_norm/manifest.json", "bytes": 544, "sha256": "9a79804c851e2c05d7b0a67b6f062020fc23779f435f6a37067570b2bc06ef87"},
-    {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/power_diagnosis/diagnose.py", "bytes": 3756, "sha256": "6ab747ec48cedadd765433f06cb06323c62ddee8842380a41b53fe9252c99505"},
-    {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/power_diagnosis/rows.csv", "bytes": 49374, "sha256": "64672ceab4c1cbf42f235c8087a456e841583dd7b0c22ba1f925f8faa08f4733"},
-    {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/power_diagnosis/pairs.csv", "bytes": 13186, "sha256": "a646e8fb6fc738816a41e3bacfa2bd0e392770bf3c0aaf81a9d1946239549c78"},
-    {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification/audit.json", "bytes": 33, "sha256": "bb31fa14740e806ccd70f442b13e5595bb09092e6ed243a96f1c27ae5e4f2c5d"},
-    {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification/commands.jsonl", "bytes": 57720, "sha256": "dc32a445b073d3807697ecc753a858950518dd9e3e91bda7d8736efd0a523f8c"},
-    {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification/hggs.log", "bytes": 3039, "sha256": "aec34e16460d8809c8f0653499a8f35c069417fcad0c159e07a8db2f86c1bf61"},
-    {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification/hggs_rounds.json", "bytes": 6028, "sha256": "7c2ce6d98cc4173023f83c1d547c8202c89076af023a2bb792c92447e125fd61"},
-    {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification/regression.log", "bytes": 5739, "sha256": "08f2efb1804062655753eb9fb9c2b1eb17fbb1a765601bd94481ffcb9cc5a090"},
+    {
+      "path": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/plan.json",
+      "bytes": 128376,
+      "sha256": "d1a567f8e2083a3d72d53bae7ccafd4509b3bf97545f74a675a97a236088a061"
+    },
+    {
+      "path": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/preflight_summary.json",
+      "bytes": 1654,
+      "sha256": "ae96f16eea15aa43c19add01c76947043e362a17479a07ead98e3eb4f1e7b1f0"
+    },
+    {
+      "path": "/data/zsy/budding_yeast/experiments/budding_sampling/summary/r32_power_30k/metrics.csv",
+      "bytes": 14309,
+      "sha256": "d1a9976ce91c297059b6dc4bf48596701bd9c247bff3c70a690f9f5b3bf4feb7"
+    },
+    {
+      "path": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/power_30k_design_r32/manifest.json",
+      "bytes": 1297,
+      "sha256": "f6154b7427551ce9a5b30603356b450c872df5336f0ef0bec48e779f69da1df3"
+    },
+    {
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/r31_baseline_fidelity_20261203/pool.log",
+      "bytes": 7498,
+      "sha256": "36b80dccee571fc790f4deb4d43856ba248f5973b7b8ed0f7813f100b3f046b9"
+    },
+    {
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/r31_baseline_fidelity_20261203/core.log",
+      "bytes": 19363,
+      "sha256": "ac29a26ff75be069086b6cd4d66b1936ad59445f11f4edcea92c2f0e9dc6873d"
+    },
+    {
+      "path": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/power42_reset_norm/manifest.json",
+      "bytes": 544,
+      "sha256": "9a79804c851e2c05d7b0a67b6f062020fc23779f435f6a37067570b2bc06ef87"
+    },
+    {
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/power_diagnosis/diagnose.py",
+      "bytes": 3756,
+      "sha256": "6ab747ec48cedadd765433f06cb06323c62ddee8842380a41b53fe9252c99505"
+    },
+    {
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/power_diagnosis/rows.csv",
+      "bytes": 49374,
+      "sha256": "64672ceab4c1cbf42f235c8087a456e841583dd7b0c22ba1f925f8faa08f4733"
+    },
+    {
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/power_diagnosis/pairs.csv",
+      "bytes": 13186,
+      "sha256": "a646e8fb6fc738816a41e3bacfa2bd0e392770bf3c0aaf81a9d1946239549c78"
+    },
+    {
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification/audit.json",
+      "bytes": 33,
+      "sha256": "bb31fa14740e806ccd70f442b13e5595bb09092e6ed243a96f1c27ae5e4f2c5d"
+    },
+    {
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification/commands.jsonl",
+      "bytes": 57720,
+      "sha256": "dc32a445b073d3807697ecc753a858950518dd9e3e91bda7d8736efd0a523f8c"
+    },
+    {
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification/hggs.log",
+      "bytes": 3039,
+      "sha256": "aec34e16460d8809c8f0653499a8f35c069417fcad0c159e07a8db2f86c1bf61"
+    },
+    {
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification/hggs_rounds.json",
+      "bytes": 6028,
+      "sha256": "7c2ce6d98cc4173023f83c1d547c8202c89076af023a2bb792c92447e125fd61"
+    },
+    {
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification/regression.log",
+      "bytes": 5739,
+      "sha256": "08f2efb1804062655753eb9fb9c2b1eb17fbb1a765601bd94481ffcb9cc5a090"
+    },
     {
       "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/fair-rounds/budding_yeast_v2/utils/sampling/continual/runner.py",
       "sha256": "7da3160b24d6209f169f8327d90989633ad20c21fb46f31af77911e2acda5702",
@@ -114,7 +174,7 @@
       "bytes": 5285
     },
     {
-      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/papers/baselines/sampling/Rao \u7b49 - 2024 - Hierarchical Gradient-Based Genetic Sampling for Accurate Prediction of Biological Oscillations.pdf",
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/papers/baselines/sampling/Rao 等 - 2024 - Hierarchical Gradient-Based Genetic Sampling for Accurate Prediction of Biological Oscillations.pdf",
       "sha256": "a207d55c7fcbada0fcc4d085a3da0d613a173f4b6b9ace214b5e6a78f8269aaa",
       "bytes": 6420264
     },
@@ -802,6 +862,137 @@
       "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/shared/pool100k_rel_l2_safe/seed_1024/configurations/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e100-100-100-100-200/protocol.json",
       "sha256": "0e300ed850926dca78411a1af5ae7e64a2eef37964e3d470d3cb5df319456636",
       "bytes": 2510
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/r35_perm_both_gpu013_status.json",
+      "sha256": "2768efc002949f248091cce6bc236de80d45e620b823fb02e45981758ccf6333",
+      "bytes": 2121
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/schedule_r35_perm_both_w16.json",
+      "sha256": "2f3cffd744665ac5b1878a406a5046d602bccd729601bdd71018e34a17fcb318",
+      "bytes": 302
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/config.json",
+      "sha256": "e1a433fe76d4472374b7960e0ad3b50a90e76a1694d1bf386f60aa12d2d5515e",
+      "bytes": 56888
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/completion.json",
+      "sha256": "5302692a88207d82fd16ebb1e2724ab394058cfe7100ac11fe28413afb1360b5",
+      "bytes": 71972
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/eval/global_metrics_denorm.json",
+      "sha256": "72ae95db423474279c00d4f9d045444febe14a1b34f11b3f9f727f7d9edf2ec6",
+      "bytes": 10326
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/eval/per_mutant_metrics.csv",
+      "sha256": "88e46e188f29f56c90d46948fb6fde18cf1f9ceb54bd752e45e4ee160fdfe40a",
+      "bytes": 35523
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/config.json",
+      "sha256": "185836673c11eb6344219a62f25cf423dbabc3dce9b528a62dc77d81e3dca194",
+      "bytes": 56890
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/completion.json",
+      "sha256": "a151f227101c24b7d0203c25b516b911c25fef02c00859cbfb40c2a29c5b3719",
+      "bytes": 71940
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/eval/global_metrics_denorm.json",
+      "sha256": "9fbe1dc04d6e73ac0af935150358b718009c3a645061100920f3bf144c598672",
+      "bytes": 10290
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/eval/per_mutant_metrics.csv",
+      "sha256": "9d004152df37061b047a47327342f5a71bc89c0f1dcab6bc9ef8c51d05b47123",
+      "bytes": 35548
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/config.json",
+      "sha256": "4d540e71bcf0fae57329ba1446911f9348f1eef284dc00fc66e4da2df118f8d6",
+      "bytes": 56892
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/completion.json",
+      "sha256": "a4963d58499974fce72fb124dac697128195f339d3d025d8292bac81038d5c3b",
+      "bytes": 71949
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/eval/global_metrics_denorm.json",
+      "sha256": "6357a50b044749f7e6ebb7d3d960c9b65968d6979452c168b5fee81bc401183f",
+      "bytes": 10298
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/eval/per_mutant_metrics.csv",
+      "sha256": "ae3d90b1aa0bf0e0903b586a5ca155b34693aec081a875739830369a1c087428",
+      "bytes": 35547
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/config.json",
+      "sha256": "afb8118e97f63c49e360530dd4a183a808530d3310979a5dde53f66f2c52b505",
+      "bytes": 56959
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/completion.json",
+      "sha256": "1df8a63a6168804f56906fa0e3780e9a46ea60b4b9a393b4307b567da9105d4c",
+      "bytes": 87367
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/eval/global_metrics_denorm.json",
+      "sha256": "6414b761d6dd6b3594a42fca3d3a8223fd6db89b8a9329f8076a4a33843f24e7",
+      "bytes": 10333
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/eval/per_mutant_metrics.csv",
+      "sha256": "42016b1198d0ed0aa43d8923b7668cc57e41f32429b016509fb54b6dbb88cc54",
+      "bytes": 35533
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/config.json",
+      "sha256": "a89c522a3719dac0e57e498a8e6951fc3b3d131965919833f68ac77e92ed4984",
+      "bytes": 56961
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/completion.json",
+      "sha256": "1661654faf5118cfa036bbda4c86b1c72f72a769c30f25146977a05395f20a3e",
+      "bytes": 87341
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/eval/global_metrics_denorm.json",
+      "sha256": "0d146d38ceee3bc1ad3cbff469f74f278cc4bcda050d0917aa4d311313c24878",
+      "bytes": 10291
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/eval/per_mutant_metrics.csv",
+      "sha256": "03cb053a66473d047e50feb9ee46c7545717786b75321c9efd4d88cab69db2ee",
+      "bytes": 35541
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/config.json",
+      "sha256": "1529e6d859d842de36438063e75848e132f3a7950934188493d9c5facf31fbba",
+      "bytes": 56963
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/completion.json",
+      "sha256": "d27d233efa88ff0b4503ab6e2691a386d2621309156dd7f5408db850aed7a2f8",
+      "bytes": 87349
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/eval/global_metrics_denorm.json",
+      "sha256": "d3efbd044108718cf9f68113122c48e9cb552e1f3bc26549f4bd750f4326ee08",
+      "bytes": 10295
+    },
+    {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/eval/per_mutant_metrics.csv",
+      "sha256": "5279bfee287e25abab57702eca99ae0ce52402d925d43b056f37aad744a1fd26",
+      "bytes": 35545
     }
-  ]
+  ],
+  "updated_at": "2026-12-09T19:35:00+08:00"
 }
