@@ -1,19 +1,20 @@
 # 项目文档
 
-日常开发只需从以下五份现行指南进入。规则以根目录[AGENTS.md](../AGENTS.md)为准。
+日常开发只需从以下五份现行指南进入。仓库治理规则以根目录 [AGENTS.md](../AGENTS.md) 为准。
 
-科研跨平台接手先读[RESEARCH_HANDOFF](research/README.md)：定位唯一研究记录、当前状态与原始证据，避免依赖Codex或Antigravity某一平台的聊天历史。
+科研跨会话/跨平台接手先读 [研究交接入口](research/README.md)：定位唯一研究记录、当前状态与原始证据，避免依赖聊天历史。
 
-|指南|内容|
-|---|---|
-|[模型与架构](1_ARCHITECTURE_AND_MODELS.md)|模型入口、输入输出、特征和公共训练接口|
-|[采样实验](2_ACTIVE_LEARNING_GUIDE.md)|选择/生成流程、运行命令、支持范围|
-|[损失与评测](3_LOSSES_AND_PHYSICS_CONSTRAINTS.md)|当前Relative定义、best选择、物理评测|
-|[数据与归一化](4_DATASETS_AND_NORMALIZATION.md)|两个候选池、划分、seed、数据存储|
-|[结果与比较](5_BENCHMARK_AND_LEADERBOARD.md)|当前结果入口、比较条件与结论范围|
+| 指南 | 内容 |
+| :--- | :--- |
+| [1. 模型与架构](1_ARCHITECTURE_AND_MODELS.md) | 模型入口、输入输出契约、神经算子设计与关系图索引 |
+| [2. 采样实验指南](2_ACTIVE_LEARNING_GUIDE.md) | `5k → 30k` 双轨统一协议、`COMPASS-Clean 8.5k` 与基线运行入口 |
+| [3. 损失与评测](3_LOSSES_AND_PHYSICS_CONSTRAINTS.md) | `rel_l2_safe` 训练损失、物理空间客观指标与选模契约 |
+| [4. 数据与归一化](4_DATASETS_AND_NORMALIZATION.md) | `offline_pools/` 离线池、`5k → 30k` 共享划分、seed 与冻结归一化 |
+| [5. 基准榜单与结果](5_BENCHMARK_AND_LEADERBOARD.md) | `5k → 30k` 三种子双测试集最新主榜、消融表与结果目录入口 |
 
-- `reference/`：仍有参考价值的详细契约；与源代码核对后使用。
-- `history/`：历史方案、修复记录及整理前五份指南的内容快照。历史说明不自动代表当前实现。
-- `research/`：跨平台研究记录、接手规则、当前状态与证据索引；实验原始产物仍留在外部结果目录。
-- 实验报告、图、CSV、JSON和每次排障记录保存在外部实验目录，禁止继续向本目录堆放运行产物。
-- 修改现行规则应更新指南正文；实验状态不再逐条置顶追加。
+### 子目录职责
+
+- `models/`：神经算子架构设计（ICHFO、模型全景）、酵母关系图契约与模型基线审计。
+- `reference/`：现行数据样本契约、数据生成速查、裂殖酵母扩展规范及 [采样基线权威出处清单](reference/SAMPLING_BASELINES_REFERENCE.md)。
+- `research/`：跨平台研究主账本（`journal.md`、`current_state.json`、`evidence_manifest.json`）；原始指标、权重、轨迹与图留在外部实验目录。
+- 早期 10–11 月过程日志与历史快照已从工作区清理，均完整保留在 Git 提交历史中。

@@ -45,7 +45,7 @@
 
 `per_mutant_metrics.csv` 的均值是 `mean_i r_i`；全局 JSON 的 pooled RelL2 先把全部样本/时间合并到每个变量，再取比值和平均，二者不同。MAE/MSE 在等长样本下可以先算逐 mutant 再平均。相关系数对恒定通道返回接近 0，不能把单条相关性低直接判定为动力学失败。
 
-本次分析的新入口为 `scripts/analysis/analyze_operator_failure_modes.py`。旧审计的训练支撑和固定背景 ODE/FNO 对照是**已存在证据的复用**，见 [2026-10-27 好例/坏例对照](GOOD_BAD_CASE_COMPARISON_2026-10-27.md)。本次新增的是跨模型重新统计、三标记物的 2×2 驱动/事件日程替换诊断、实现和验证。
+本次分析的新入口为 `scripts/analysis/analyze_operator_failure_modes.py`。旧审计的训练支撑和固定背景 ODE/FNO 对照是**已存在证据的复用**（原记录 `GOOD_BAD_CASE_COMPARISON_2026-10-27.md` 留存于 Git 历史）。本次新增的是跨模型重新统计、三标记物的 2×2 驱动/事件日程替换诊断、实现和验证。
 
 ## 3. 不同模型究竟好在哪里、差在哪里
 

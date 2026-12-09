@@ -36,4 +36,4 @@ bash run_sampling_budding.sh extensions --suite all \
 - 共享协议、批次与汇总分别在该根的`shared/`、`batches/`、`summary/`；`experiments`为外部结果根的软链接。
 - 不在仓库根、scripts或docs保存生成的轨迹、权重、图片、CSV与运行报告。
 
-历史方案和整理前说明在docs/history，不能当成当前默认设置。迁移、归档及清理有对应外部审计记录。
+神经算子架构与关系图设计见 `docs/models/`，采样基线出处与数据契约见 `docs/reference/`，研究主记录见 `docs/research/`；早期历史过程文档已归入 Git 提交历史。

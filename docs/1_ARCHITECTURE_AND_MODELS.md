@@ -2,22 +2,25 @@
 
 ## 当前职责
 
-模型定义在`models/baselines/`与`models/ours/`，由`models/yeast_lit_module.py`注册和调度。
-`train.py`、`eval.py`、`tune.py`为CLI入口，复用`utils/training`、`utils/evaluation`服务；采样不拥有第二套FNO或训练器。
-scripts是工具入口层，不是被运行库反向导入的公共API。
+模型定义在 `models/baselines/` 与 `models/ours/`，由 `models/yeast_lit_module.py` 统一注册与调度。
+`train.py`、`eval.py`、`tune.py` 为 CLI 入口，复用 `utils/training` 与 `utils/evaluation` 服务；采样模块不维护第二套 FNO 或训练器。
+`scripts/` 仅为命令行入口层，不得被 `models/`、`data/`、`utils/` 反向导入。
 
-## 输入输出
+## 输入输出契约
 
-- Budding：实际初值与时间网格`(B,39,2,T)`，归一化参数`(B,141)`，输出`(B,39,T)`。
-- Fission使用自身16变量、58参数和实际初值，不能套用Budding维度、标签或预热规则。
-- `forward_ic_time(x,p)`统一主模型调用；特征选择通过模型的显式特征接口，不在各算法中重写模型。
-- 模型输入采用统一编码后的float32；存储物理初值的float64不代表模型以float64训练。
+- **Budding**：实际初值与时间网格 `(B, 39, 2, T)`，归一化参数 `(B, 141)`，输出 `(B, 39, T)`。
+- **Fission**：使用自身 16 变量、58 参数、300 分钟网格与实际初值（详见 [Fission 扩展契约](reference/FISSION_EXTENSION.md)），禁止套用 Budding 维度或标签规则。
+- `forward_ic_time(x, p)` 统一主模型调用；`FNO.forward(x, p, return_features=True)` 暴露末层隐藏特征供采样选择器使用。
+- 模型输入采用统一编码后的 `float32`；磁盘存储物理初值 `y_init` 的 `float64` 不代表模型以 `float64` 训练。
 
-## 扩展要求
+## 神经算子与关系图设计文档（`docs/models/`）
 
-标准baseline只允许必要任务输入输出适配；不能加入原方法没有的机制后仍使用原名。
-SC-FNO要求严格匹配的灵敏度监督。具体清单见[模型基线核查](reference/BASELINE_SELECTION_AUDIT.md)。
-新模型需注册，验证形状、前向、损失、保存与重载；Budding/Fission支持范围分别验证。
-checkpoint加载共用`utils/evaluation/checkpoints.py`，不能绕过统计、维度及模型键校验。
+- [模型全景与架构详解](models/GUIDE_SNAPSHOT_1_ARCHITECTURE_AND_MODELS.md)：标准基线与原创生物/图算子家族详述；
+- [神经算子设计与坏例机制剖析（ICHFO）](models/OPERATOR_DESIGN_AND_BADCASES_2026-10-30.md)：20 个真实突变体坏例逐通道分析与 `biom_refiner_marker_closure` 设计；
+- [酵母图来源统一契约](models/YEAST_GRAPH_SOURCE_CONTRACT_2026-10-18.md) 与 [六关系/27 模块图方向修复](models/GRAPH_RELATION_MODULE_FIX_2026-10-19.md)：`data/yeast_graph.py:build_yeast_graph()` 权威图接口与 `models/ours/graph_contracts.py` 契约；
+- [算子无关基线接口（KAN/Transformer/Mamba）](models/OPERATORFREE_BASELINES_2026-10-21.md) 与 [模型基线选型审计](models/BASELINE_SELECTION_AUDIT.md)。
 
-[详细Fission契约](reference/FISSION_EXTENSION.md)。整理前的架构、研究模型及历史测量保存在[历史快照](history/GUIDE_SNAPSHOT_1_ARCHITECTURE_AND_MODELS.md)，不是新的实验成绩。
+## 扩展与加载要求
+
+- 标准 baseline 只允许必要输入输出适配，不得加入原论文没有的图先验或参数调制机制后沿用原名；SC-FNO 要求严格匹配的灵敏度监督。
+- checkpoint 加载统一通过 `utils/evaluation/checkpoints.py`，严格校验归一化统计量、维度与 `system_id`。

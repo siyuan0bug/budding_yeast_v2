@@ -1,10 +1,10 @@
 > 历史内容快照，不代表全部规则仍然有效；当前说明以docs根目录对应指南为准。
 
-> **2026-11-14 模型与执行分离**：所有模型定义继续由`models/`负责；专用`offline_fno.py`已移除。通用训练服务接受模型factory和准备好的DataModule，复用`YeastLitModule`训练step/优化器/调度器，已用FNO与DeepONet检查。输出统一为Lightning checkpoint，`eval.py`共用`evaluation/checkpoints.py`加载。当前完整池的适配仅在`sampling/benchmark/rounds.py`。[职责边界](../utils/README.md)。
+> **2026-11-14 模型与执行分离**：所有模型定义继续由`models/`负责；专用`offline_fno.py`已移除。通用训练服务接受模型factory和准备好的DataModule，复用`YeastLitModule`训练step/优化器/调度器，已用FNO与DeepONet检查。输出统一为Lightning checkpoint，`eval.py`共用`evaluation/checkpoints.py`加载。当前完整池的适配仅在`sampling/benchmark/rounds.py`。[职责边界](../../utils/README.md)。
 
-> **2026-11-14 FNO采样特征接口**：`FNO.forward(x,p,return_features=True)`返回`(prediction,last_hidden)`，最后隐藏张量形状`B×128×T`，供LL配置选择器使用；默认`forward(x,p)`输出和state_dict键保持原样，新增`forward_ic_time`同义入口。采样时LL和预测轨迹分别按共同随机投影形成512维特征，同一轮train/pool复用投影。辅助分类器留在`utils/sampling/ours/auxiliary`，canonical RHS移到`utils/physics/canonical_rhs.py`。[当前目录与加载方式](../utils/README.md)。
+> **2026-11-14 FNO采样特征接口**：`FNO.forward(x,p,return_features=True)`返回`(prediction,last_hidden)`，最后隐藏张量形状`B×128×T`，供LL配置选择器使用；默认`forward(x,p)`输出和state_dict键保持原样，新增`forward_ic_time`同义入口。采样时LL和预测轨迹分别按共同随机投影形成512维特征，同一轮train/pool复用投影。辅助分类器留在`utils/sampling/ours/auxiliary`，canonical RHS移到`utils/physics/canonical_rhs.py`。[当前目录与加载方式](../../utils/README.md)。
 
-> **2026-10-31 AL辅助模型**：PatternClassifier为选样专用ExtraTrees，代码在`utils/sampling/ours/auxiliary/pattern_classifier.py`，不替换FNO或加入主模型选择。每轮保存joblib及train-only/OOF说明。[实现](AL_MECHANISM_IMPLEMENTATION_2026-10-31.md)。
+> **2026-10-31 AL辅助模型**：PatternClassifier为选样专用ExtraTrees，代码在`utils/sampling/ours/auxiliary/pattern_classifier.py`，不替换FNO或加入主模型选择。每轮保存joblib及train-only/OOF说明。（历史实现记录 `AL_MECHANISM_IMPLEMENTATION_2026-10-31.md` 留存于 Git 历史）。
 
 # 1. 出芽酵母神经算子代理模型系统架构与 标准基线与原创模型全景 (Architecture & Model Zoo)
 
@@ -23,22 +23,22 @@ width192/modes24/n4 时与 Plus 同为9,321,111个可训练参数元素（复数
 > **2026-10-21 标准 baseline 清理**：`models/baselines` 只保留选定的标准骨干和必要的参数/初值/时间输入输出适配。
 > 入口统一为 `mlp, resnet, unet, kan, transformer, mamba, deeponet, fno, wno, mwt, gnot, transolver, lno, neural_ode, sc_fno, bregman_fno, lamo, konode`。
 > 旧调制版、时序预测版和简化同名版已删除，不保留兼容别名；下方较早的 checkpoint 兼容说明仅代表历史状态。
-> 新增标准一维 U-Net；完整 CLI/调参/训练/checkpoint 验证见 [链路核查](BASELINE_CLI_CHAIN_AUDIT_2026-10-21.md)。
+> 新增标准一维 U-Net；历史 CLI/调参/训练验证记录（`BASELINE_CLI_CHAIN_AUDIT_2026-10-21.md`）留存于 Git 历史。
 > 来源、适配范围及 SC-FNO 数据要求见 [当前基线清单](BASELINE_SELECTION_AUDIT.md)。
 
 > **2026-10-21 Fission监控复核**：原BIO/pattern保持不变；无pattern训练目标用-1并跳过分类交叉熵，
 > W&B按Fission自身BIO/pattern选样，显示16变量/300分钟，不套用Budding的监控编号或六分类。
-> 系统标签、checkpoint/评测及HPO兼容边界见 [Fission扩展](FISSION_EXTENSION.md)。
+> 系统标签、checkpoint/评测及HPO兼容边界见 [Fission扩展](../reference/FISSION_EXTENSION.md)。
 
 
 > **2026-10-20 Fission扩展**：共享基线和通用图模型可使用16变量/58参数，训练、调参、checkpoint、
 > 评测按系统选择维度与图。8种架构已做前向/反向验证；Budding专用生物结构仍明确限制。
-> 模型范围、命令与验证边界见 [Fission扩展](FISSION_EXTENSION.md)。
+> 模型范围、命令与验证边界见 [Fission扩展](../reference/FISSION_EXTENSION.md)。
 
 > **2026-10-19 运行链路修复**：通用基线构造显式映射 width→d_model、n_blocks→e_layers/n_layers 等，
 > 不再依赖会吞参数的 `**kwargs`；旧 checkpoint 保留旧实际架构。Refiner/HANO 自回归训练与推断
 > 走同一滚动轨迹，并保留粗预测/事件辅助监督。重复命名的基线架构、软注意力、本系统专属假设未重写。
-> 范围、兼容性与测试见 [运行契约修复](RUNTIME_CONTRACT_FIX_2026-10-19.md)。
+> 范围、兼容性与测试记录（`RUNTIME_CONTRACT_FIX_2026-10-19.md`）留存于 Git 历史。
 
 > **版本**：v3.0 (2026-10)  
 > **核心定位**：出芽酵母细胞周期动力学代理模型的核心架构设计与模型全景字典。系统基于 **PyTorch Lightning** 框架，涵盖选定的 18 个标准基线实现（Baselines）与 30+ 专为细胞周期系统生物学定制的原创神经算子（Ours）。
@@ -48,16 +48,16 @@ width192/modes24/n4 时与 Plus 同为9,321,111个可训练参数元素（复数
 > `graph_bias` 均为单位矩阵，未载入预期的 218 条跨变量图连接。
 > 默认图路径从仓库根目录解析失败会静默回退。仍有可学习的稠密跨变量注意力，
 > 不能把此发现误读为完全没有跨变量建模。Attractor/CausalReach 的 IC 布局与
-> WT 表示空间缺陷及复现见 [当前证据审计](PURE_RANDOM_BADCASE_AUDIT_2026-10-18.md)。
+> WT 表示空间缺陷及复现记录（`PURE_RANDOM_BADCASE_AUDIT_2026-10-18.md`）留存于 Git 历史。
 > 上述为修复前证据。随后按用户要求修复了 IC 读取与 WT 特征表示，图保持不变，未重训；
-> API、受影响模型及 checkpoint 迁移见 [IC/WT 修复说明](IC_WT_CONTRACT_FIX_2026-10-18.md)。
+> API、受影响模型及 checkpoint 迁移记录（`IC_WT_CONTRACT_FIX_2026-10-18.md`）留存于 Git 历史。
 
 > **同日图来源统一第一阶段**：已新增由 `mutant_aware.py` ODE/事件源码生成的
 > 统一潜在依赖图入口，218 条连续非自环边、事件新增 8 条、并集 226 条。
 > 不编码永久正负号，功能模块图/映射仍单独保留。第一阶段尚未切换模型；
 > 随后的**第二阶段已迁移单一 39×39 变量图消费者**，默认 hybrid，提供 current /
 > checkpoint 两种固定图加载策略及来源指纹。六关系/27 模块图未替换，没有新增训练结果。
-> 范围、参数量变化、调用示例和后续问题见 [模型图迁移](GRAPH_MODEL_MIGRATION_2026-10-18.md)。
+> 后续关系图与模块方向契约见 [2026-10-19 关系图修复](GRAPH_RELATION_MODULE_FIX_2026-10-19.md)。
 
 > **2026-10-19 后续修复**：六关系消费者现使用同源 ODE 反应项覆盖层＋untyped 补充，
 > 总支持与选定源码图一致（continuous 218 / hybrid 226 条非自环边），统一 target/source。

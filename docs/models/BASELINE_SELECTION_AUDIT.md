@@ -43,7 +43,7 @@ MLP / ResNet 是普通架构对照，不声称对应某篇神经算子论文。
 - 删除 iTransformer、DLinear/NLinear/Linear、Autoformer、Informer 系列、Flowformer 系列、Reformer 系列、Flashformer 系列、FEDformer、Pyraformer。
 - 删除未采纳的 GCGNet、NOBLE、ICON、NCFlow、WDNO、BAMPNO、G-FNO、DPOT、CNO、Galerkin、Transolver-3、DMD/Koopman 解码器、PNO/MPNO、IGANet 等旧实现。
 - 删除旧 `unet1d`；补回普通一维 U-Net，统一入口 `unet`。这是标准架构的时间轴适配，不宣称逐行复现 RealPDEBench 的扩散/注意力 U-Net。
-- 补回标准条件回归 `kan` / `transformer` / `mamba`；不恢复旧 `vanilla_transformer` 入口。来源与配置见 [新增模型说明](../history/OPERATORFREE_BASELINES_2026-10-21.md)。
+- 补回标准条件回归 `kan` / `transformer` / `mamba`；不恢复旧 `vanilla_transformer` 入口。来源与配置见 [新增模型说明](OPERATORFREE_BASELINES_2026-10-21.md)。
 - Bregman 本次只保留已采纳的 Bregman-FNO，删除额外 Bregman-WNO。
 - 删除旧 `reference_operators.py` / `configuration.py` 和失效的 components 导入转发文件；标准文件直接命名为 `fno.py`、`wno.py`、`mwt.py`。
 - `MODEL_REGISTRY` 中 `wno`、`lno` 现在指标准基线。独立 `models/ours` 中原图/跨注意力方法使用 `cross_wno` / `cross_lno`，不冒充基线；ours 源码未删除。
@@ -137,7 +137,7 @@ python scripts/analysis/audit_baseline_alignment.py --output docs/reference/BASE
 
 ## 7. 本次验证结果
 
-此前 289 项 CPU 回归通过；本轮加入 U-Net、KAN、Transformer、Mamba 与实际 CLI 链路验证，最新完整回归 **371 passed**，结果见 [链路核查](../history/BASELINE_CLI_CHAIN_AUDIT_2026-10-21.md)。
+此前 289 项 CPU 回归通过；本轮加入 U-Net、KAN、Transformer、Mamba 与实际 CLI 链路验证，最新完整回归 **371 passed**（历史核查记录 `BASELINE_CLI_CHAIN_AUDIT_2026-10-21.md` 留存于 Git 历史）。
 覆盖完整输入依赖、18 个模型的 39 变量/141 参数/500 点输出、梯度、标准注册、严格权重重载、
 图与归一化/checkpoint 回归、Fission 共享接口，以及 MWT/GNOT/Transolver/LNO/KoNODE 的实际来源计算对照。
 LaMO SSD 递推与独立稠密公式的前向/梯度一致，Hydra 未融合路径与官方类接稠密 SSD 后端输出一致。

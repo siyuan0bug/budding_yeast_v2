@@ -12,7 +12,7 @@ $$
 
 - **零超参数、零魔术保护项**：在 Z-score 空间 $\mathbb{E}[\text{mean}_t(u^2)] = 1$，分母 `+ 1` 等价于还原到 `log1p` 空间的 $+(\sigma_v^{\text{train}})^2$；分子使用 PyTorch 原生零点次梯度安全的 `torch.linalg.vector_norm`，无需数值 $\varepsilon$。
 - **解决核心病灶**：将守恒常量通道（`CDC14T + NET1T`）的参数梯度占比从 `83.9%` 压回 `9.6%`，在三随机种子（`42/123/1024`）实测中取得综合最优平衡（`RMSE 1.6286`、`SafeRelL2 0.0981`、`MAE 0.1449`、`Core-9 MAE 0.4050`、`6-Group 70.6%`、`Division MAE 0.291`）。
-- **目录与协议隔离**：新实验通过 `layout.profile` 自动归档至 `..._rel_l2_safe_e100-100-100-100-200` 目录，并通过 `derive_training_protocol` 复用完全相同的冻结数据切分；严禁将 `rel_l2_safe` 与历史 `rel_l2_eps0.01` 成绩混排。
+- **目录与协议隔离**：当前 30k 主实验归档至 `protocol_5k_30k_100plus100/fno/<pool>/<method>_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_<seed>`（历史 10k R30+ 运行位于 `..._rel_l2_safe_e100-100-100-100-200`）；严禁将 `rel_l2_safe` 与历史 `rel_l2_eps0.01` 成绩混排。
 - **验证选模与选样器对齐**：`YeastLitModule.validation_step` 按同款 `rel_l2_safe` 计算 `val_loss_synth` 选择 best checkpoint；`SafeRelativeL2Loss.eps` 暴露等效梯度尺度 $\sqrt{T}$，保证 `low_rank`、`peaks`、`ogas` 等梯度对齐选样器自动匹配真实训练损失导数。
 
 ### 1.2 历史 R01–R29 协议：`rel_l2`（`RelativeL2Loss`，`eps = 0.01`）
@@ -44,7 +44,7 @@ $$
    - **`six_group_accuracy`**：6 类细胞周期表型（`P1/P2/P3/P4/P5a/P5b`）预测轨迹与真实轨迹标签一致率（附 6×6 混淆矩阵 `six_group_confusion`）；
    - **`division_count_mae`**：500 分钟窗口内观测细胞分裂次数（`MASS` 跳变计数）的平均绝对误差。
 
-*(注：旧 `sample_channel_rel_l2` (`eps=0.01`)、`macro_trajectory_rel_l2`、`MSE`、`Correlation`、`core_9_vars` 仍保留在 JSON 底层字段以向后兼容历史分析脚本，但不再作为主排序指标。)*
+*(注：论文主表以双测试集 `real_mutants (126)` 与 `synth_test (5,000)` 上的四个客观轨迹指标 **`mean_bounded_vrmse`、`MSE`、`MAE`、`Correlation`** 为核心评判依据；`six_group_accuracy`、`division_count_mae` 及 `core_9_vars` 保留作领域辅助诊断。)*
 
 ---
 

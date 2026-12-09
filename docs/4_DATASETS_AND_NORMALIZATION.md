@@ -1,35 +1,27 @@
-# 数据、seed与归一化
+# 数据、Seed 与归一化
 
-## 当前完整池
+## 1. 当前冻结 100k 离线完整池
 
-两个池各100000条完整ODE轨迹，生成seed均为42；当前使用数值修补视图，原始池不覆盖。
-完整轨迹只保存在外部`/home/users/zsy/mydata/budding_yeast/offline_pools/`，每个实验不得复制累计轨迹。
-mutation池按当前合法模块/模式规则随机生成，LHS按已审核混合边际规则生成；不能把旧Sobol或集合配额规则写成当前池设置。
-具体字段见[样本契约](reference/DATASET_SAMPLE_CONTRACT.md)，生成入口见[生成指南](reference/DATA_GENERATION_QUICKSTART.md)。
+- 两个完整离线池各含 100,000 条 ODE 轨迹（生成 seed 固定 `42`），仅在外部保存一份，严禁各实验复制累计轨迹：
+  - `/home/users/zsy/mydata/budding_yeast/offline_pools/mutation_100000_seed42_numerical_qc/dataset.json`
+  - `/home/users/zsy/mydata/budding_yeast/offline_pools/lhs_matched_100000_seed42_numerical_qc/dataset.json`
+- 真实突变体评测真值（126 株）：`/home/users/zsy/mydata/budding_yeast/benchmarks/budding_sampling/references/real_reference_b227aee93901.npz`。
+- `mutation` 池按现行合法模块/模式规则生成，`lhs` 按已审核混合边际规则生成；字段契约与生成入口详见 [样本契约](reference/DATASET_SAMPLE_CONTRACT.md)、[数据生成速查](reference/DATA_GENERATION_QUICKSTART.md) 与 [budding_random 流程](reference/BUDDING_RANDOM_WALKTHROUGH.md)。
 
-## 共享划分与随机流
+## 2. 共享划分与随机流
 
-共享协议在`experiments/budding_sampling/shared/pool100k/seed_<实验主seed>/`，包含协议、输入缓存、划分和seed记录。
-每池默认90000训练侧候选、5000验证、5000测试；普通初始训练2000从训练侧随机选取。
-同一有效输入跨池出现时应保持角色一致；不能在一池训练而在另一池当独立测试。
-生成seed固定42；实验主seed独立配置，按用途派生split/initial/model/selection随机流。使用对应已验证共享协议；条件动力学研究批次选用42/123/1024，不重新生成pool。
-普通同协议方法共享初始集；HGGS等原生初始化不同，另报真实查询成本与历史曝光。
+- 当前 `5k → 30k` 主协议共享划分位于 `experiments/budding_sampling/shared/pool100k_5k_30k_100plus100/seed_{42,123,1024}/`（包含 `protocol.json`、`*_split.npz`、`*_inputs.npz`）。
+- 每池按 `90,000` 训练侧候选 / `5,000` 合成验证 / `5,000` 合成测试切分；所有同 seed 方法共用 `random_order[:5000]` 作为初始 5,000 条训练集，Track 1 候选池方法将余下 `85,000` 条切为 10 份互不相交的 `8,500` 分片（`disjoint_shard`）。
+- 同一有效输入跨池出现时保持角色一致，不得在一池训练而在另一池评测；生成 seed 固定 42，实验主 seed（`42 / 123 / 1024`）派生独立的 split/initial/model/selection 随机流。
 
-## 编码与存储
+## 3. 编码、归一化与存储
 
-参数逐维Z-score，轨迹变量log1p后逐变量Z-score，统计只由合成训练数据拟合。
-普通逐轮冷启动可按累计训练集重拟合，持续训练方法按其原生协议冻结；加载checkpoint必须恢复其保存统计。
-物理参数与实际初值可存float64，模型缓存编码为float32。字段精度不能随意变更。
-`dataset.json`是来源、哈希和有序行号引用，不是新的轨迹副本。使用`data/dataset_archive.py`读取，不能对JSON直接np.load。
-新增生成轨迹分块写一次，当前样本配置、轨迹、标签与mutation来源必须对应。
-读取包含大量零散原始行片段的清单时，按源文件/字段聚合读取，每源字段只解压一次，再恢复所请求行序（包括重复请求）；不改变数值、字段或存储精度。
+- 参数逐维 Z-score，轨迹变量 `log1p` 后逐变量 Z-score，统计量严格仅由合成训练数据拟合（`real_mutants` 和测试集严禁参与）。
+- 当前 `5k → 30k` 持续训练协议在初始 5,000 条样本上冻结归一化统计量；加载 checkpoint 必须恢复其保存的统计量。
+- 物理参数与实际初值 `y_init` 保存为 `float64`，模型输入编码为 `float32`；`dataset.json` 为来源、哈希和有序行号引用，须通过 `data/dataset_archive.py` 读取。
+- Track 2 现场生成轨迹按块写入 `data/chunks/block_*.npz`，每条样本仅写一次。
 
-干预阶数校准研究另存训练侧反馈/审计角色，只基于输入分组；两个保留角色的完整背景同时排除于训练和checkpoint验证loader。共享pool及split文件不改，实际验证子集在研究配置中记录。见[隔离和停止门槛](reference/INTERVENTION_ORDER_CALIBRATION.md)。
+## 4. 生物与求解约束
 
-## 生物与求解约束
-
-未授权不得改变mutation、初值、ODE、事件和标签；data根原始代码继续保护。
-数值成功、完整积分、非有限与已知总量约束遵循当前生产政策；已知数值异常同输入精确复算，失败补采并记账。
-有限微小负值按已确认规则保留，不恢复real最大值两倍过滤，不改变既定超时保护。
-
-统计来源的诊断例外：`fit_round`支持显式声明当前训练集子集的`normalization_reference`与有序来源ID，通过公共预处理状态恢复接口使用同一组输入/目标统计。只用于配对控制，不改变默认累计训练集重新拟合的协议。参考子集必须唯一且包含于当前训练ID；统计及其来源指纹随checkpoint保存。详见[干预阶数控制](reference/INTERVENTION_ORDER_CALIBRATION.md)。
+- 未获明确授权，不得修改 Budding / Fission 的突变类型与分布、初值、ODE、事件触发与重置、参数顺序及表型标签；`data/` 根目录原始脚本受保护。
+- 求解器采用 BDF（`rtol=1e-4, atol=1e-6`, `0–210 min`, `500` 均匀采样点），单样本 5 秒硬超时 / 并行池 35 秒无进度看门狗继续沿用生产政策。
