@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "track": "sampling",
-  "updated_at": "2026-12-10T01:55:00+08:00",
+  "updated_at": "2026-12-10T02:45:00+08:00",
   "last_updated_by": "Antigravity",
   "canonical_journal": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/journal.md",
   "common_30k_batch": {"result_layout": 2, "status": "mutation_12_baselines_and_compass_clean8500_final_champion_completed", "pools": ["mutation", "lhs"], "seeds": [42, 123, 1024], "tasks": 108, "formal_runs_started": 72, "preflight": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/preflight_summary.json", "plan": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/plan.json"},
-  "latest_completed": "R37 Track A CPU Residual-Direction Diagnostic (0 GPU) -> OVERALL STOP (Mechanism PASS +0.0505/+0.0471 vs V_diag 5/5 folds & cross_sp +0.339/+0.289, BUT Performance FAIL -0.0629/-0.0962 vs B 0/5 folds because 94.4% of true D(e) energy lies orthogonal to single-endpoint PCA-16 [only 5.6% retained!]). Track B Fission blind-test readiness audited (49,206 modular rows + 19 unique reals exist; 3 gaps documented in R37_report.md awaiting lock before unsealing).",
+  "latest_completed": "R38 Budding 6-run FNO Shared Time-Shift Diagnostic (CPU-only, 0 GPU, 1014s) -> STOP_GLOBAL_TIME_SHIFT (0/6 runs pass 5% G & 50% improve gate: R34l G=+2.67%/+2.55%/+2.60% [imp 45.5-46.9%, oracle +3.08-3.19%]; Lev G=+2.40%/+2.26%/+2.23% [imp 46.3-47.3%, oracle +2.77-2.92%]). Stratified root cause: 69.2% div0 steady-state has G=+0.49%/+0.50% despite E0=0.28-0.32; ~12% missed/extra-div has E0=0.46-0.64 with G=+1.0-3.9%; only ~20% div1_correct shows coherent shared phase shift (G=+8.38%/+8.11%, corr(d_odd,d_even)=0.858-0.889). Full report in R38_report.md.",
   "active_research": null,
   "selected_30k_protocol": {"status": "adopted_design", "initial_slots": 5000, "final_slots": 30000, "rounds": 10, "slots_per_round": 2500, "epochs_between_rounds": 10, "full_after_epoch": 100, "total_epochs": 200, "batch_size": 128, "steps_per_epoch": 235, "main_updates": 47000, "normalization": "frozen_initial_5000", "training": "continual_weights_and_optimizer", "checkpoint_window": [101, 200]},
   "r31_peaks_scoring": "active_per_sample_loss_times_global_training_hidden_inner_product",
