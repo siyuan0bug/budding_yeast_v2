@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "track": "sampling",
-  "updated_at": "2026-12-09T19:35:00+08:00",
+  "updated_at": "2026-12-09T20:05:00+08:00",
   "last_updated_by": "Antigravity",
   "canonical_journal": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/journal.md",
   "common_30k_batch": {"result_layout": 2, "status": "mutation_12_baselines_and_compass_clean8500_final_champion_completed", "pools": ["mutation", "lhs"], "seeds": [42, 123, 1024], "tasks": 108, "formal_runs_started": 72, "preflight": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/preflight_summary.json", "plan": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/plan.json"},
-  "latest_completed": "R35 (Epistasis Attribution Permutation Ablation [commit 402671b, Step B + Step 5 both permuted] PASSED pre-registered gate 3/3 positive & mean d >= +0.003: Real bVRMSE 0.2444 -> 0.2481, paired d_s=[+0.00540, +0.00353, +0.00211], mean d=+0.00368 [sd=0.00165]; Real MSE 1.130 -> 1.789 [+58.2%], Real MAE 0.0844 -> 0.0908 [+7.6%]; Synth bVRMSE 0.2601 vs 0.2590 [d=-0.00108] while Full beats Perm on Synth MSE 34.34 vs 41.18, MAE 0.1466 vs 0.1515, Corr 0.9313 vs 0.9290; per-mutant wins 62/126 revealing concentrated gains on strong epistatic rescues [#20/#102/#23/#59/#101] and blind spots on [#52/#54/#117/#105/#15]; report delivered to Astra at handoff/R35_report.md)",
+  "latest_completed": "R36 Stage A Offline Admission Diagnostic (CPU-only, 0 GPU spent) -> STOP GATE TRIGGERED: Strict non-WT quadruples are abundant (1,825 unseen-ij prospective offline quads / 353 edges, 972-1,081 revealed R34l 30k quads), so test is well-powered. However, enhanced_u (0.7762) only gained +0.0048 (3/5 folds) over common_u (0.7715), far below the +0.03 & 4/5 gate. Deeper weight & baseline decomposition revealed common_u merely rediscovered existing zero-supervision 0.65*log(ridge)+0.35*log(amp) (w_ridge=0.554, w_amp=0.313 -> 0.64:0.36); zero-supervision 0.65/0.35 (sp=0.7574, bg-disjoint=0.7902) ALREADY beats common_u/enhanced_u on Top-20% hit (68.6%), partial|ridge (0.5477), and low-amp (0.7762). Saved ~48 GPU hours; report handed back to Astra at handoff/R36_report.md.",
   "active_research": null,
   "selected_30k_protocol": {"status": "adopted_design", "initial_slots": 5000, "final_slots": 30000, "rounds": 10, "slots_per_round": 2500, "epochs_between_rounds": 10, "full_after_epoch": 100, "total_epochs": 200, "batch_size": 128, "steps_per_epoch": 235, "main_updates": 47000, "normalization": "frozen_initial_5000", "training": "continual_weights_and_optimizer", "checkpoint_window": [101, 200]},
   "r31_peaks_scoring": "active_per_sample_loss_times_global_training_hidden_inner_product",
@@ -347,13 +347,13 @@
   "pending_confirmation": true,
   "new_training_started": false,
   "next_proposal": {
-    "status": "r35_passed_awaiting_astra_r36_innovation_design",
-    "action": "R35 epistasis permutation ablation PASSED the pre-registered gate (3/3 positive d_s=[+0.00540, +0.00353, +0.00211], mean d=+0.00368 >= +0.003, Real MSE +58.2%, Real MAE +7.6%), confirming that ~49% of COMPASS's gain over lev_ll comes specifically from assigning 0-ODE epistasis to the right edges/candidates. However, per-mutant wins are 62/126 and blind spots remain on #52/#54/#117/#105/#15. Handed R35_report.md back to Codex (Astra) to design R36 (stronger, genuinely novel epistasis/interaction-error acquisition signal vs NAIAD).",
-    "document": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/handoff/R35_report.md",
+    "status": "r36_stage_a_stopped_awaiting_astra_r37_design",
+    "action": "R36 Stage A triggered STOP (0 GPU wasted): 4-window scalar Ridge on log(u) gained only +0.0048 over common_u and failed to beat existing zero-supervision 0.65*log(ridge)+0.35*log(amp) on Top-20% hit (68.6%), partial|ridge (0.5477), low-amp (0.7762), and bg-disjoint CV (0.7902). Handed R36_report.md back to Astra to explore genuinely higher-signal mechanisms (e.g., latent interaction-difference space D(h) error modeling, interaction-graph completion/propagation, or alternative acquisition principles) and screen offline on the same A1 prospective benchmark before spending GPU.",
+    "document": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/handoff/R36_report.md",
     "scope": "No active training jobs running.",
     "blocking_questions": [],
-    "probe": "R35_epistasis_permutation_complete",
-    "probe_output": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/r35_perm_both_gpu013_status.json"
+    "probe": "R36_stage_a_diagnostic_complete",
+    "probe_output": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/scratch/probes/r36_stage_a_diagnostic_seed42.json"
   },
   "constraints": {
     "generation_seed": 42,
