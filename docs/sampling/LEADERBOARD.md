@@ -4,7 +4,7 @@
 
 - **主协议结果根**：`/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/`
 - **批次日志与状态**：`/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/`
-- **跨会话研究主账本**：[研究交接入口](research/README.md)、[完整研究记录](research/journal.md)、[当前状态快照](research/current_state.json)、[基线权威出处](reference/SAMPLING_BASELINES_REFERENCE.md)。
+- **跨会话研究主账本**：[研究交接入口](research/README.md)、[完整研究记录](research/journal.md)、[当前状态快照](research/current_state.json)、[基线权威出处](BASELINES.md)。
 
 ---
 

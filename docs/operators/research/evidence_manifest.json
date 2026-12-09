@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "track": "operators",
+  "updated_at": "2026-12-09T15:05:00+08:00",
+  "note": "Verified paths and SHA256 hashes for Track B (Neural Operators) historical audits and baseline alignment evidence. Hashes do not replace scientific verification.",
+  "artifacts": [
+    {
+      "id": "M02_baseline_selection_audit_json",
+      "stage": "M02",
+      "description": "18 standard baseline upstream source files, wrapper hashes, and alignment audit",
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/operators/notes/BASELINE_SELECTION_AUDIT.json",
+      "exists_verified": true
+    },
+    {
+      "id": "M03_runs_inventory",
+      "stage": "M03",
+      "description": "Inventory and SHA256 of 192 Budding CSV + 130 AL JSON evaluated in 2026-10-30 operator audit",
+      "path": "/home/users/zsy/mydata/budding_yeast/analysis/operator_design_2026-10-30/runs.csv",
+      "sha256": "237eb58b790f2f54e08777fc2d5c4a27ff8f9ad14b26e7030e2d793c98e51e57",
+      "exists_verified": true
+    },
+    {
+      "id": "M03_historical_cohort",
+      "stage": "M03",
+      "description": "54 historical non-backup configs on mutant_aware_pure_random_100000_210m_500s (seed42)",
+      "path": "/home/users/zsy/mydata/budding_yeast/analysis/operator_design_2026-10-30/historical_cohort.csv",
+      "sha256": "ed9146eae8ad32b518a1d61582d4ad4c0a75db822504649ded2f97b0718064fa",
+      "exists_verified": true
+    },
+    {
+      "id": "M03_top20_reference_badcases",
+      "stage": "M03",
+      "description": "20 representative real-mutant badcases selected on reference BioRefinerPlus + hybrid_mse_rel",
+      "path": "/home/users/zsy/mydata/budding_yeast/analysis/operator_design_2026-10-30/top20_reference.csv",
+      "sha256": "143fd1502287dc4e5119a52f33451256f41b1aeb8f8296eb34da3da933ed2285",
+      "exists_verified": true
+    },
+    {
+      "id": "M03_frozen_marker_closure_before_after",
+      "stage": "M03",
+      "description": "126 real-mutant deterministic frozen readout replacement metrics for biom_refiner_marker_closure",
+      "path": "/home/users/zsy/mydata/budding_yeast/analysis/operator_design_2026-10-30/frozen_full_metrics_before_after.csv",
+      "sha256": "ba4fbcf06a164c818192c8b14e58dc8c57632bbe93dc603bba4032f6da58809c",
+      "exists_verified": true
+    },
+    {
+      "id": "M03_frozen_provenance",
+      "stage": "M03",
+      "description": "Provenance and replay tolerance metadata for frozen BioRefinerPlus trajectories",
+      "path": "/home/users/zsy/mydata/budding_yeast/analysis/operator_design_2026-10-30/frozen_provenance.json",
+      "sha256": "380debb613273837a1ea5f072255ed20acb60c4de3c97c017f678b4ef0d3d880",
+      "exists_verified": true
+    },
+    {
+      "id": "M03_hidden_intervention_104",
+      "stage": "M03",
+      "description": "Native ODE control proving #104 is_mutant_104 timed synthesis flag is absent from 141-D P",
+      "path": "/home/users/zsy/mydata/budding_yeast/analysis/operator_design_2026-10-30/hidden_intervention_104.json",
+      "sha256": "00a67acfb5b10c3703b52eabc1e376e8aa5ad5ee253a11dadc788679af2152f9",
+      "exists_verified": true
+    }
+  ]
+}

@@ -4,7 +4,7 @@
 用户的明确指令优先。更改目录和接口前先检查调用方、数据引用及当前运行任务。
 历史版本规则均保留于 Git 提交历史，不作为当前操作依据。
 
-科研任务跨会话/跨平台接手时，先读`docs/research/README.md`及其指向的唯一研究记录/当前状态，核对真实运行状态后再行动。新研究和结束结果须同步写回研究编号、状态、证据与决策，禁止只留在聊天或平台私有memory；交接记录不替代用户授权，也不能成为重启已停止分支的依据。
+科研任务跨会话/跨平台接手时，按所属创新路线先读对应接手入口（路线一采样算法：`docs/sampling/research/README.md`，编号 `R01+`；路线二神经算子：`docs/operators/research/README.md`，编号 `M01+`）及其指向的唯一研究记录/当前状态，核对真实运行状态后再行动。两条路线账本彼此独立，互不串台；新研究和结束结果须同步写回对应路线的研究编号、状态、证据与决策，禁止只留在聊天或平台私有memory；交接记录不替代用户授权，也不能成为重启已停止分支的依据。
 
 ## 1. 项目与运行环境
 
@@ -28,9 +28,9 @@
 | 迁移、清理、仓库审计CLI | `scripts/maintenance/` |
 | 正式单元/集成/回归测试代码 | `tests/` |
 | 一次性探针、临时调试及其临时输出 | `scratch/`或`scratch/probes/` |
-| 当前有效说明及规范 | `docs/`、`docs/reference/` |
-| 神经算子架构设计、酵母关系图契约与模型基线审计 | `docs/models/` |
-| 采样与算法核心 idea 科研思路、假设、负结果归因、决策与证据链 | `docs/research/`（`journal.md`、`current_state.json`、`evidence_manifest.json`） |
+| 公共底座说明（数据、损失、评测、生成契约、Fission 扩展） | `docs/shared/` |
+| 路线一（采样算法）指南、基线、榜单及独立科研账本 | `docs/sampling/`、`docs/sampling/research/`（`R01+`） |
+| 路线二（神经算子）指南、榜单、历史档案及独立科研账本 | `docs/operators/`、`docs/operators/notes/`、`docs/operators/research/`（`M01+`） |
 
 - `scripts/`中的正式工具也是需要维护和验证的代码，不是随意存放脚本的垃圾箱。
 - 层次不同：入口/调度器可以调用scripts CLI；scripts调用utils/data/models。train.py、eval.py、models/data/utils不得反向导入scripts作为公共运行库。
@@ -69,11 +69,11 @@
 ## 5. 文档维护
 
 - README只保留安装、常用命令和导航；AGENTS只保留开发规则及必要的存量问题提示。
-- 五份主题指南只描述当前有效行为，神经算子与图模型设计放`docs/models/`，现行数据与基线规范放`docs/reference/`；早期过程记录留在 Git 历史。
+- 文档按公共底座与两条并行科研线组织：`docs/shared/` 放共用数据/损失/契约，`docs/sampling/` 放采样算法指南、榜单与账本，`docs/operators/` 放神经算子指南、榜单、历史技术档案（`notes/`）与账本；早期过程记录留在 Git 历史。
 - 对现行规则进行原位更新，不用每天追加状态公告让新旧规则并存。
 - 每次实验的完整结果和排障流水放对应结果/批次目录；主题指南只更新结论、条件和报告链接。
-- 跨平台科研知识、假设/决策主记录、当前状态和证据索引统一放`docs/research/`并可纳入版本管理；原始运行指标、权重、轨迹、图片及自动生成的详细数值报告留在外部实验目录，通过文档链接引用。禁止在平台memory或外部summary再留第二份可编辑“当前研究状态”。
-- 必须同步更新受影响的文档：模型→1，采样/流程→2，损失→3，数据/归一化→4，正式结果→5。
+- 跨平台科研知识、假设/决策主记录、当前状态和证据索引按路线分别维护于 `docs/sampling/research/`（`R01+`）与 `docs/operators/research/`（`M01+`）并纳入版本管理；原始运行指标、权重、轨迹、图片及自动生成的详细数值报告留在外部实验目录，通过文档链接引用。禁止在平台memory或外部summary再留第二份可编辑“当前研究状态”。
+- 必须同步更新受影响的文档：数据/损失/评测→`docs/shared/`，采样流程与结果→`docs/sampling/`，模型架构与算子结果→`docs/operators/`。
 - 删除重复文档前先核对是否含独立信息；不能将所有旧文档无差别塞进另一个archive来代替整理。
 - 不编造结果、收敛、论文来源或跨系统支持；区分已实现、功能验证、正式实验和研究设想。
 
@@ -85,7 +85,7 @@
 - 统一使用data/normalization.py，禁止消费者偷偷更换逆变换；严格加载checkpoint保存的统计、拆分及预处理契约。
 - 当前pool生成seed固定42；实验主seed控制独立的split/initial/model/selection随机流。普通同协议方法共享划分与初始集；原生流程例外单列。
 - 切分、归一化拟合、采样和模型选择不得使用测试/real真值；允许完整训练侧标签的方法须明确访问条件与成本。
-- 模型选择用来源池合成验证集；当前默认`rel_l2_safe`（零超参安全相对 L2，详见 `docs/3_LOSSES_AND_PHYSICS_CONSTRAINTS.md`），不可根据real成绩挑epoch或seed，不得与历史 `rel_l2_eps0.01` 混排。
+- 模型选择用来源池合成验证集；当前默认`rel_l2_safe`（零超参安全相对 L2，详见 `docs/shared/LOSSES_AND_PHYSICS_CONSTRAINTS.md`），不可根据real成绩挑epoch或seed，不得与历史 `rel_l2_eps0.01` 混排。
 - 连续原生训练与普通逐轮refit须按各自明确协议处理，不能一刀切重置优化器或重拟合统计。
 - baseline独立实现在项目中，不能运行时import外部baselines/sampling参考仓库；保留原方法机制并如实记录任务适配。
 - 不给标准模型baseline加入其原方法没有的图先验、参数调制等机制；模型注册和输入输出契约保持一致。

@@ -127,7 +127,7 @@ python train.py --model fno --dataset_name /absolute/path/to/dataset.npz --loss_
 python train.py --model unet --dataset_name /absolute/path/to/dataset.npz --loss_type hybrid_mse_rel --width 32 --n_blocks 3 --al_strategy none
 python train.py --model wno --dataset_name /absolute/path/to/dataset.npz --loss_type hybrid_mse_rel --width 64 --n_blocks 4 --wavelet haar --wavelet_level 3 --al_strategy none
 python train.py --model sc_fno --dataset_name /absolute/path/to/dataset.npz --loss_type sc_sensitivity --sensitivity_path /absolute/path/to/sensitivity.npz --sensitivity_weight 1.0 --al_strategy none
-python scripts/analysis/audit_baseline_alignment.py --output docs/reference/BASELINE_SELECTION_AUDIT.json --require-ready
+python scripts/analysis/audit_baseline_alignment.py --output docs/operators/notes/BASELINE_SELECTION_AUDIT.json --require-ready
 ```
 
 输入信息、数据划分、归一化和调参预算仍须公平控制；有已知方程/额外灵敏度监督时应单列信息成本。

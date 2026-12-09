@@ -6,7 +6,7 @@
 - **优化器与归一化**：单一主 FNO 模型（`width=192, n_blocks=4, modes=24, batch_size=128`）、`rel_l2_safe` 损失、冻结初始 5k 归一化统计量、继承权重与 AdamW；WSD 学习率（10 epoch warmup `5e-5 → 5e-4`、90 epoch 恒定、100 epoch cosine 退火至 `1e-5`）；每 epoch 固定 `235` 步（总计 `47,000` 步）。主评测加载第 `101–200` epoch 合成验证最优 checkpoint。
 - **零泄露底线**：选样、归一化与选模严禁接触 `real_mutants` 或 `synth_test` 标签。
 
-### 双轨方法范围（详见 [采样基线权威出处清单](reference/SAMPLING_BASELINES_REFERENCE.md)）
+### 双轨方法范围（详见 [采样基线权威出处清单](BASELINES.md)）
 
 - **Track 1（8 项候选池基线，`candidate_window='disjoint_shard'`，每轮 8,500 不相交分片）**：
   `random`、`power`、`lcmd_ll`、`vessal_penultimate`、`clustering_sensitivity`、`low_rank`、`lev_ll`（及输入版 `lev_input`）、`physics_pre_power`。

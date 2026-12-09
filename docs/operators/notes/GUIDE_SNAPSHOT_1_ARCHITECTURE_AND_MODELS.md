@@ -1,8 +1,8 @@
 > 历史内容快照，不代表全部规则仍然有效；当前说明以docs根目录对应指南为准。
 
-> **2026-11-14 模型与执行分离**：所有模型定义继续由`models/`负责；专用`offline_fno.py`已移除。通用训练服务接受模型factory和准备好的DataModule，复用`YeastLitModule`训练step/优化器/调度器，已用FNO与DeepONet检查。输出统一为Lightning checkpoint，`eval.py`共用`evaluation/checkpoints.py`加载。当前完整池的适配仅在`sampling/benchmark/rounds.py`。[职责边界](../../utils/README.md)。
+> **2026-11-14 模型与执行分离**：所有模型定义继续由`models/`负责；专用`offline_fno.py`已移除。通用训练服务接受模型factory和准备好的DataModule，复用`YeastLitModule`训练step/优化器/调度器，已用FNO与DeepONet检查。输出统一为Lightning checkpoint，`eval.py`共用`evaluation/checkpoints.py`加载。当前完整池的适配仅在`sampling/benchmark/rounds.py`。[职责边界](../../../utils/README.md)。
 
-> **2026-11-14 FNO采样特征接口**：`FNO.forward(x,p,return_features=True)`返回`(prediction,last_hidden)`，最后隐藏张量形状`B×128×T`，供LL配置选择器使用；默认`forward(x,p)`输出和state_dict键保持原样，新增`forward_ic_time`同义入口。采样时LL和预测轨迹分别按共同随机投影形成512维特征，同一轮train/pool复用投影。辅助分类器留在`utils/sampling/ours/auxiliary`，canonical RHS移到`utils/physics/canonical_rhs.py`。[当前目录与加载方式](../../utils/README.md)。
+> **2026-11-14 FNO采样特征接口**：`FNO.forward(x,p,return_features=True)`返回`(prediction,last_hidden)`，最后隐藏张量形状`B×128×T`，供LL配置选择器使用；默认`forward(x,p)`输出和state_dict键保持原样，新增`forward_ic_time`同义入口。采样时LL和预测轨迹分别按共同随机投影形成512维特征，同一轮train/pool复用投影。辅助分类器留在`utils/sampling/ours/auxiliary`，canonical RHS移到`utils/physics/canonical_rhs.py`。[当前目录与加载方式](../../../utils/README.md)。
 
 > **2026-10-31 AL辅助模型**：PatternClassifier为选样专用ExtraTrees，代码在`utils/sampling/ours/auxiliary/pattern_classifier.py`，不替换FNO或加入主模型选择。每轮保存joblib及train-only/OOF说明。（历史实现记录 `AL_MECHANISM_IMPLEMENTATION_2026-10-31.md` 留存于 Git 历史）。
 
@@ -28,12 +28,12 @@ width192/modes24/n4 时与 Plus 同为9,321,111个可训练参数元素（复数
 
 > **2026-10-21 Fission监控复核**：原BIO/pattern保持不变；无pattern训练目标用-1并跳过分类交叉熵，
 > W&B按Fission自身BIO/pattern选样，显示16变量/300分钟，不套用Budding的监控编号或六分类。
-> 系统标签、checkpoint/评测及HPO兼容边界见 [Fission扩展](../reference/FISSION_EXTENSION.md)。
+> 系统标签、checkpoint/评测及HPO兼容边界见 [Fission扩展](../../shared/FISSION_EXTENSION.md)。
 
 
 > **2026-10-20 Fission扩展**：共享基线和通用图模型可使用16变量/58参数，训练、调参、checkpoint、
 > 评测按系统选择维度与图。8种架构已做前向/反向验证；Budding专用生物结构仍明确限制。
-> 模型范围、命令与验证边界见 [Fission扩展](../reference/FISSION_EXTENSION.md)。
+> 模型范围、命令与验证边界见 [Fission扩展](../../shared/FISSION_EXTENSION.md)。
 
 > **2026-10-19 运行链路修复**：通用基线构造显式映射 width→d_model、n_blocks→e_layers/n_layers 等，
 > 不再依赖会吞参数的 `**kwargs`；旧 checkpoint 保留旧实际架构。Refiner/HANO 自回归训练与推断

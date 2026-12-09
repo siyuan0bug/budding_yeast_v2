@@ -10,7 +10,7 @@
 - **当前冻结 `5k → 30k` 主实验直接复用的 100k 离线完整池**（无需重新生成）：
   - `/home/users/zsy/mydata/budding_yeast/offline_pools/mutation_100000_seed42_numerical_qc/dataset.json`
   - `/home/users/zsy/mydata/budding_yeast/offline_pools/lhs_matched_100000_seed42_numerical_qc/dataset.json`
-  - 共享切分位于 `experiments/budding_sampling/shared/pool100k_5k_30k_100plus100/seed_{42,123,1024}/`（详见 [数据与归一化指南](../4_DATASETS_AND_NORMALIZATION.md)）。
+  - 共享切分位于 `experiments/budding_sampling/shared/pool100k_5k_30k_100plus100/seed_{42,123,1024}/`（详见 [数据与归一化指南](DATASETS_AND_NORMALIZATION.md)）。
 - 根目录原始 31 个旧生成/LHS 脚本仍原地保留作参考保护，生产代码不依赖它们。
 
 ## 文件名

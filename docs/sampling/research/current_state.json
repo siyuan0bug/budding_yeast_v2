@@ -1,8 +1,9 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-09T02:39:00+08:00",
+  "track": "sampling",
+  "updated_at": "2026-12-09T15:05:00+08:00",
   "last_updated_by": "Antigravity",
-  "canonical_journal": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/research/journal.md",
+  "canonical_journal": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/journal.md",
   "common_30k_batch": {"result_layout": 2, "status": "mutation_12_baselines_and_compass_clean8500_final_champion_completed", "pools": ["mutation", "lhs"], "seeds": [42, 123, 1024], "tasks": 108, "formal_runs_started": 72, "preflight": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/preflight_summary.json", "plan": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/plan.json"},
   "latest_completed": "R34l (FINAL PURE BLACK-BOX CHAMPION COMPASS-Clean 8.5k [commit 549d6ca] completed 3/3 rc=0 on GPUs 0/2/3, 75000/75000 ODE 0 fail, mean 7855 / max 8084 fwd/round <= 8500: Real=0.2444+-0.0051 [3/3 sweep over lev_ll 0.2519, 83/126=65.9% wins vs lev_ll & 81/126=64.3% wins even vs white-box v6!, Real MSE=1.130 #1 COMPASS -32.1% vs lev_ll & -11.6% vs v6!, Real MAE=0.0844 #1 vs all 12 baselines], Synth=0.2601+-0.0008 [NEW ALL-TIME BEST COMPASS SYNTH, beats v6 0.2649, lev_ll -6.5%, all T2 +8.8%-21.9%, beats random on Synth MSE/MAE/Corr]; zero_frac=46.7% matches P0 46.6%)",
   "active_research": null,
@@ -283,7 +284,7 @@
   },
   "power_mutation_diagnosis": {"seed": 42, "train_sample_fit": "506/512", "heldout_sample_fit": "403/512", "real_fit": "97/126", "evidence": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/power_diagnosis/rows.csv"},
   "power_terminal_ablation": {"status": "completed", "launch": "tmux power42_reset_norm", "manifest": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/power42_reset_norm/manifest.json", "completion_marker": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/power42_reset_norm/complete.json"},
-  "latest_analysis": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/research/journal.md",
+  "latest_analysis": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/journal.md",
   "r31_fairness_audit": {
     "status": "completed_code_and_artifact_review",
     "journal_anchor": "#r31-训练与标签预算核查2026-11-29codex",
@@ -327,7 +328,7 @@
   "next_proposal": {
     "status": "r34l_compass_clean8500_completed_paper_ready_champion",
     "action": "COMPASS-Clean 8.5k (commit 549d6ca) achieved a decisive paper-ready milestone: 100% pure black-box, mean 7,855 / max 8,084 fwd/round (<8,500 Track 1 budget), Real bVRMSE=0.2444+-0.0051 (3/3 sweep over lev_ll 0.2519, 83/126=65.9% wins vs lev_ll & 81/126=64.3% wins even vs white-box v6!), Real MSE=1.130 (-32.1% vs lev_ll, -11.6% vs v6), Real MAE=0.0844 (#1 vs all 12 baselines), Synth bVRMSE=0.2601+-0.0008 (new all-time best COMPASS synth, beats v6 & lev_ll -6.5% & beats random on Synth MSE/MAE/Corr). Ready to freeze as the main publication method and discuss next paper experiments (e.g., component ablations w/o 0-ODE epistasis or w/o Dual-Space FL, or cross-system validation on Fission Yeast / LHS).",
-    "document": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/research/journal.md",
+    "document": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/journal.md",
     "scope": "No active training jobs running. Tier A (~900 GB) cleaned; Tier B & C preserved per user instruction.",
     "blocking_questions": [],
     "probe": "R34l_compass_clean8500_complete",

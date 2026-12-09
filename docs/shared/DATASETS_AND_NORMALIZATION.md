@@ -6,7 +6,7 @@
   - `/home/users/zsy/mydata/budding_yeast/offline_pools/mutation_100000_seed42_numerical_qc/dataset.json`
   - `/home/users/zsy/mydata/budding_yeast/offline_pools/lhs_matched_100000_seed42_numerical_qc/dataset.json`
 - 真实突变体评测真值（126 株）：`/home/users/zsy/mydata/budding_yeast/benchmarks/budding_sampling/references/real_reference_b227aee93901.npz`。
-- `mutation` 池按现行合法模块/模式规则生成，`lhs` 按已审核混合边际规则生成；字段契约与生成入口详见 [样本契约](reference/DATASET_SAMPLE_CONTRACT.md)、[数据生成速查](reference/DATA_GENERATION_QUICKSTART.md) 与 [budding_random 流程](reference/BUDDING_RANDOM_WALKTHROUGH.md)。
+- `mutation` 池按现行合法模块/模式规则生成，`lhs` 按已审核混合边际规则生成；字段契约与生成入口详见 [样本契约](DATASET_SAMPLE_CONTRACT.md)、[数据生成速查](DATA_GENERATION_QUICKSTART.md) 与 [budding_random 流程](BUDDING_RANDOM_WALKTHROUGH.md)。
 
 ## 2. 共享划分与随机流
 

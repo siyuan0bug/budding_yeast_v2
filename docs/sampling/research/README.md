@@ -1,13 +1,13 @@
-# 科研接手入口：Codex / Antigravity / 人工
+# 采样算法科研接手入口（Track A: Sampling）：Codex / Antigravity / 人工
 
-此文件是稳定导航和接手规则，不保存另一份实验流水账。适用于能访问同一服务器文件系统的agent；另一台机器/另一份checkout必须另外同步本目录记录，聊天历史与Git仓库本身不会自动同步机械盘结果。
+此文件是**路线一（采样算法 COMPASS，`R01–R34l`）**的稳定导航和接手规则，与 [路线二（神经算子）接手入口](../../operators/research/README.md) 彼此独立。适用于能访问同一服务器文件系统的agent；另一台机器/另一份checkout必须另外同步本目录记录，聊天历史与Git仓库本身不会自动同步机械盘结果。
 
 ## 唯一研究记录与当前状态
 
 - [当前状态JSON](current_state.json)：最新完成编号、结果、是否仍运行、后续建议、正式协议。
 - [研究记录](journal.md)：R01起的假设、对照、关键观察、局限及决策链；负结果保留。
 - [证据版本清单](evidence_manifest.json)：被引用报告的路径、SHA256。哈希不替代科学核验。
-- [正式结果导航](../5_BENCHMARK_AND_LEADERBOARD.md)：baseline、多seed与历史协议入口。
+- [正式结果导航](../LEADERBOARD.md)：baseline、多seed与历史协议入口。
 
 本目录记录是单一事实来源，禁止在平台各自的memory中维护互相冲突的“最新状态”。本目录的研究记录、状态与证据索引可以随仓库纳入版本管理；机械盘原始实验结果不自动随Git同步。当前未自动提交任何更改。
 
@@ -15,7 +15,7 @@
 
 ## 每次接手的最低阅读顺序
 
-1. 读根目录[AGENTS.md](../../AGENTS.md)，确认本轮用户授权及服务器/生物规则限制。
+1. 读根目录[AGENTS.md](../../../AGENTS.md)，确认本轮用户授权及服务器/生物规则限制。
 2. 读本目录current_state.json和研究记录首页快照，再读最新完整条目与链接报告。历史“下一步”可能已经执行或被否定，不能照抄重跑。
 3. 核查相关批次completion/status/tasks、tmux及本任务进程；状态JSON不是实时进程监控器。只读当前规则下允许的信息，不擅自开放审计/test/real。
 4. 核对`git status`、关键数据/配置/源码身份以及相关实现；保留其他人的未提交改动。运行中的sources身份范围禁止热改。
@@ -34,6 +34,6 @@
 
 可直接复制：
 
-> 请在仓库`/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2`继续科研。先读取AGENTS.md和docs/research/README.md，再读其中的当前状态、研究记录最新条目与证据。先核实进程、结果及未提交代码；区分已完成事实、历史建议和未验证想法。不要依赖聊天摘要重复启动已结束研究，不更改固定生物规则/正式协议，不使用real来调整选样。行动后写回同一研究记录和状态文件。
+> 请在仓库`/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2`继续**采样算法（Track A）**科研。先读取AGENTS.md和docs/sampling/research/README.md，再读其中的当前状态、研究记录最新条目与证据。先核实进程、结果及未提交代码；区分已完成事实、历史建议和未验证想法。不要依赖聊天摘要重复启动已结束研究，不更改固定生物规则/正式协议，不使用real来调整选样。行动后写回同一研究记录和状态文件。
 
 不同平台是否自动读取AGENTS.md取决于它们的配置；不要假定只创建文件就一定会被遵守，首次切换时应显式给出以上提示。

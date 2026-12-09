@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "track": "operators",
+  "updated_at": "2026-12-09T15:05:00+08:00",
+  "last_updated_by": "Antigravity",
+  "canonical_journal": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/operators/research/journal.md",
+  "leaderboard": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/operators/LEADERBOARD.md",
+  "latest_completed": "M03 (2026-10-30 54-config historical cross-model audit, 20-badcase mechanism diagnosis, biom_refiner_marker_closure frozen ablation & regression verification, and ICHFO design blueprint; no formal multi-seed rel_l2_safe retraining started yet)",
+  "active_research": null,
+  "latest_status": "m03_diagnosis_and_design_ready_pending_m04_formal_multiseed_benchmark",
+  "codebase_inventory": {
+    "standard_baselines_dir": "models/baselines/",
+    "standard_baselines_count": 18,
+    "standard_baselines": [
+      "mlp", "resnet", "unet", "kan", "transformer", "mamba",
+      "deeponet", "fno", "wno", "mwt", "gnot", "transolver",
+      "lno", "neural_ode", "sc_fno", "bregman_fno", "lamo", "konode"
+    ],
+    "standard_baselines_audit": "docs/operators/notes/BASELINE_SELECTION_AUDIT.json",
+    "standard_baselines_regression": "371 passed (2026-10-21)",
+    "ours_models_dir": "models/ours/",
+    "ours_families": [
+      "BioRefiner (BioRefinerPlus, Attractor/AttractorPlus, Causal/CausalReach, DynamicPlus, LatchCausal, EventHybrid, MarkerClosure)",
+      "HANO (hano, hano_no_event, hano_no_flux, hano_no_graph, hano_refine)",
+      "Mass-Action / Flux (BioMassActionRefiner, BioFluxOperator, DynamicReactionFluxOperator, PhysicsConstrainedBiochemicalOperator)",
+      "Graph & Cross Operators (HeteroGraphResNetFiLM, GatedGraphResNetFiLM, MultiScaleDiffGraphNet, DualPathSpectralGraphNet, ChannelHyperFNO, CrossFNO, cross_wno, cross_lno)"
+    ],
+    "authoritative_graph_contract": "data/yeast_graph.py:build_yeast_graph() (218 continuous / 8 event / 226 hybrid non-self edges)"
+  },
+  "historical_reference_audit_m03": {
+    "date": "2026-10-30",
+    "artifact_dir": "/home/users/zsy/mydata/budding_yeast/analysis/operator_design_2026-10-30",
+    "note": "Legacy single-seed (seed42) archive on mutant_aware_pure_random_100000_210m_500s with legacy losses (hybrid_mse_rel/triple_dynamic/hybrid_bifurcate) and pre-2026-10-21 baseline code; NOT comparable with current rel_l2_safe protocol.",
+    "evaluated_records": "192 Budding CSV + 130 AL JSON (54 non-backup static configs, 50 unique SHA256)",
+    "top_historical_reference": {
+      "BioRefinerPlus_triple_dynamic": {"mae": 0.05673, "mse": 1.00213, "legacy_mean_rel_l2": 0.07408, "worst20_rel_l2": 0.28608},
+      "BioRefinerPlus_hybrid_mse_rel": {"mae": 0.08691, "mse": 5.18461, "legacy_mean_rel_l2": 0.14265, "worst20_rel_l2": 0.68618},
+      "Bregman_WNO_legacy_hybrid_mse_rel": {"mae": 0.09116, "mse": 3.09348, "legacy_mean_rel_l2": 0.11674, "worst20_rel_l2": 0.42158},
+      "FNO1d_legacy_hybrid_mse_rel": {"mae": 0.11799, "mse": 7.19826, "legacy_mean_rel_l2": 0.13356, "worst20_rel_l2": 0.51125}
+    }
+  },
+  "marker_closure_ablation": {
+    "model_name": "biom_refiner_marker_closure",
+    "file": "models/ours/bio_refiner_marker_closure.py",
+    "trainable_params_w192_m24_n4": 9321111,
+    "formal_retraining_completed": false,
+    "frozen_replacement_on_126_real": {
+      "mae_before": 0.087015,
+      "mae_after": 0.078941,
+      "mae_improved_count": "95/126",
+      "mse_before": 5.183655,
+      "mse_after": 4.722494,
+      "mse_improved_count": "86/126",
+      "legacy_rel_l2_before": 0.142708,
+      "legacy_rel_l2_after": 0.148833,
+      "legacy_rel_l2_improved_count": "80/126"
+    },
+    "unit_and_smoke_tests": "15 regression tests + 2-step bf16 smoke passed (2026-10-30)"
+  },
+  "ichfo_design": {
+    "status": "design_only_not_implemented",
+    "design_doc": "docs/operators/notes/OPERATOR_DESIGN_AND_BADCASES_2026-10-30.md",
+    "components": [
+      "Explicit versioned exogenous program input u(t) (motivated by #104 non-identifiability)",
+      "Reaction-local conditional representation (motivated by #15 false START)",
+      "Piecewise local flow operator F_theta + concurrent 4-event first-crossing reset loop",
+      "Synthetic same-background intervention-pair loss L_pair",
+      "Optional analytical marker readout ablation"
+    ]
+  },
+  "next_proposal": {
+    "id": "M04",
+    "status": "pending_user_direction",
+    "action": "Align Track B positioning (pure black-box general hybrid-ODE operator vs physics-informed ICHFO), then establish a clean 3-seed (42/123/1024) rel_l2_safe operator benchmark on fixed offline_pools / 30k COMPASS data across representative standard baselines (fno/wno/mwt/unet/deeponet/transolver/konode) and BioRefinerPlus / marker_closure before implementing new architectures."
+  },
+  "constraints": {
+    "shared_loss_default": "rel_l2_safe (zero-hyperparam SafeRelativeL2Loss)",
+    "shared_metrics": ["mean_bounded_vrmse (primary + median/p90/worst20)", "MSE", "MAE", "Correlation"],
+    "experiment_seeds": [42, 123, 1024],
+    "standard_baseline_purity": "Never inject biological graph priors or parameter modulation into models/baselines/.",
+    "zero_test_leakage": "Never tune epochs/hyperparams on real_mutants or synth_test; real_mutants is a development reference benchmark."
+  }
+}
