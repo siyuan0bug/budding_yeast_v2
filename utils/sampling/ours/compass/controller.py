@@ -15,6 +15,7 @@ Three clean modules:
 """
 from collections import Counter
 from dataclasses import asdict, dataclass
+import hashlib
 import numpy as np
 import torch
 
@@ -59,6 +60,16 @@ class CompassConfig:
     max_order: int | None = None             # None -> auto motif-collapsed 99th-percentile order from P0
     shrinkage_main: float = 10.0             # Empirical-Bayes shrinkage for unit-level failure attribution
     shrinkage_pair: float = 5.0              # Empirical-Bayes shrinkage for pairwise epistasis attribution
+    # R35 Epistasis Attribution Permutation Ablation Switches (both False by default -> bit-exact R34l)
+    permute_step_b_epistasis: bool = False
+    permute_step5_epistasis: bool = False
+
+
+def _r35_perm_rng(*tokens):
+    """Derive an independent deterministic RNG for R35 score permutation without touching self.rng."""
+    digest = hashlib.sha256('|'.join(str(t) for t in tokens).encode('utf-8')).digest()
+    seed_words = [int.from_bytes(digest[i:i + 4], 'little') for i in range(0, 16, 4)]
+    return np.random.default_rng(np.random.SeedSequence(seed_words))
 
 
 def _waterfill_cap_probs(weights, cap_limits):
@@ -433,7 +444,30 @@ class CompassController:
         p0_prior = np.maximum(m.unit_prior, 1e-4)
         epi2_norm_map = {}
         by_ctx_ranked = {}
+        step_b_perm_diag = {}
         for ck, items in by_ctx_raw.items():
+            if cfg.permute_step_b_epistasis:
+                canon_items = sorted(
+                    ((raw_v, min(ui, uj), max(ui, uj)) for raw_v, ui, uj in items),
+                    key=lambda t: (t[1], t[2]),
+                )
+                raw_vals = [t[0] for t in canon_items]
+                n_e = len(canon_items)
+                if n_e > 1:
+                    perm = _r35_perm_rng('R35_stepB', self.seed, self.cycles, ck).permutation(n_e)
+                    perm_vals = [raw_vals[int(k)] for k in perm]
+                    n_fixed = sum(int(perm[k]) == k for k in range(n_e))
+                else:
+                    perm_vals = raw_vals
+                    n_fixed = n_e
+                n_changed = sum(abs(a_v - b_v) > 1e-12 for a_v, b_v in zip(raw_vals, perm_vals))
+                items = [(perm_vals[k], canon_items[k][1], canon_items[k][2]) for k in range(n_e)]
+                step_b_perm_diag[str(ck)] = dict(
+                    n_edges=int(n_e),
+                    n_changed_non_tie=int(n_changed),
+                    changed_frac=round(float(n_changed) / max(n_e, 1), 4),
+                    n_fixed_points=int(n_fixed),
+                )
             vals = np.array([v for v, _, _ in items], dtype=np.float64)
             pos = vals[vals > 1e-8]
             med_ck = max(float(np.median(pos)), 1e-6) if len(pos) else 1.0
@@ -465,11 +499,14 @@ class CompassController:
             cap_map = self._unit_cap_map(quota, k_order=2)
             top_pairs.extend(_greedy_degree_capped_select(items, quota, cap_map, lambda x: (x[3], x[4])))
         top_pairs.sort(reverse=True)
-        return top_pairs[:target_k], epi2_norm_map, dict(
+        out_diag = dict(
             pairs_scanned_0ode=int(len(pair_rows)),
             top_epi2_max=round(float(epi2.max()), 3) if len(epi2) else 0.0,
             top_epi2_med=round(float(np.median(epi2)), 3) if len(epi2) else 0.0,
         )
+        if cfg.permute_step_b_epistasis:
+            out_diag['step_b_perm_diag'] = step_b_perm_diag
+        return top_pairs[:target_k], epi2_norm_map, out_diag
 
     def _mine_triangle_epistasis_cliques(
         self, ctx_keys, epi2_norm_map, ctx_probs, cov_ratio, exact_counts, pair_counts, max_k
@@ -1141,6 +1178,7 @@ class CompassController:
         ridge_r2 = 0.0
         stream_counts = Counter()
         n_virtual_guided = len(g_cands)
+        step5_perm_diag = {}
 
         if n_virtual_guided > 0 and n_guided_pick > 0:
             all_p = domain.decode(g_u)
@@ -1191,6 +1229,34 @@ class CompassController:
             g_epi_norm = _stratified_median_norm(
                 all_epi_raw, all_orders, all_ctx_keys, lo=0.40, hi=3.5, skip_orders=(0, 1)
             )
+            if cfg.permute_step5_epistasis and is_sparse_ready and all_strata is not None:
+                by_stratum = {}
+                for idx_s, key_s in enumerate(all_strata):
+                    if int(key_s[0]) >= 2:
+                        by_stratum.setdefault(key_s, []).append(idx_s)
+                s5_changed = 0
+                s5_total = 0
+                s5_strata_diag = {}
+                for key_s in sorted(by_stratum.keys()):
+                    idxs_s = np.asarray(sorted(by_stratum[key_s]), dtype=int)
+                    n_s = len(idxs_s)
+                    s5_total += n_s
+                    if n_s > 1:
+                        orig_s = g_epi_norm[idxs_s].copy()
+                        perm_s = _r35_perm_rng('R35_step5', self.seed, self.cycles, key_s).permutation(n_s)
+                        new_s = orig_s[perm_s]
+                        g_epi_norm[idxs_s] = new_s
+                        n_ch = int(np.sum(np.abs(orig_s - new_s) > 1e-12))
+                    else:
+                        n_ch = 0
+                    s5_changed += n_ch
+                    s5_strata_diag[str(key_s)] = dict(n=int(n_s), n_changed_non_tie=int(n_ch))
+                step5_perm_diag = dict(
+                    n_candidates_kge2=int(s5_total),
+                    n_changed_non_tie=int(s5_changed),
+                    changed_frac=round(float(s5_changed) / max(s5_total, 1), 4),
+                    strata=s5_strata_diag,
+                )
             w_e = float(np.clip(cfg.epistasis_risk_weight, 0.0, 1.0)) if is_sparse_ready else 0.0
             w_r = 1.0 - w_e
             g_risk = (
@@ -1253,6 +1319,8 @@ class CompassController:
         self.last_diagnostics = dict(
             version='compass_clean_8500',
             pure_blackbox=True,
+            permute_step_b_epistasis=bool(cfg.permute_step_b_epistasis),
+            permute_step5_epistasis=bool(cfg.permute_step5_epistasis),
             cycle=int(self.cycles),
             manifold=self.manifold.summary(),
             total_candidate_fwd_evals=int(total_cand_fwd),
@@ -1270,6 +1338,8 @@ class CompassController:
             **epi_diag,
             **attr_diag,
         )
+        if cfg.permute_step5_epistasis:
+            self.last_diagnostics['step5_perm_diag'] = step5_perm_diag
         return self.last_diagnostics
 
     def pop_chunk(self, count, domain):

@@ -122,7 +122,8 @@ class FrozenPolicy(GenerationPolicy):
 class ContinuousPolicy:
     """Pool-free continuous query synthesis policy operating directly in ContinuousBuddingDomain."""
 
-    def __init__(self, name, initial, truth, seed, device, domain):
+    def __init__(self, name, initial, truth, seed, device, domain, *,
+                 compass_permute_step_b=False, compass_permute_step5=False):
         self.name = name
         self.seed = int(seed)
         self.rng = np.random.default_rng(self.seed)
@@ -151,7 +152,15 @@ class ContinuousPolicy:
             self.controller = BayesianOED(u_init, self.seed, self.oed_config)
             self.controller.observe(u_init, temporal_informativeness(truth, channel_scale=self.channel_scale, config=self.oed_config))
         elif self.compass:
-            self.controller = CompassController(initial.params, self.seed, CompassConfig(), device)
+            compass_cfg = CompassConfig()
+            if compass_permute_step_b or compass_permute_step5:
+                from dataclasses import replace as _dc_replace
+                compass_cfg = _dc_replace(
+                    compass_cfg,
+                    permute_step_b_epistasis=bool(compass_permute_step_b),
+                    permute_step5_epistasis=bool(compass_permute_step5),
+                )
+            self.controller = CompassController(initial.params, self.seed, compass_cfg, device)
         elif name != 'random_generate':
             raise ValueError(f'Unsupported continuous generation method: {name}')
 
@@ -482,7 +491,8 @@ def _acquire_continuous(target, domain, store, policy, executor, directory, *,
 
 class GeneratedRounds:
     def __init__(self, directory, cfg, method, cohorts, pool, lhs_config, device, workers, gf=None, *,
-                 generation_mode='projected', oed_search_size=8500):
+                 generation_mode='projected', oed_search_size=8500,
+                 compass_permute_step_b=False, compass_permute_step5=False):
         self.directory = directory
         self.workers = workers
         self.generation_mode = generation_mode
@@ -514,6 +524,8 @@ class GeneratedRounds:
             self.policy = ContinuousPolicy(
                 method, initial, self.store.initial['data'][:len(initial.ids)],
                 child_seed(cfg.seed, 'generation_policy'), device, self.domain,
+                compass_permute_step_b=compass_permute_step_b,
+                compass_permute_step5=compass_permute_step5,
             )
         else:
             self.domain = FrozenBuddingDomain(

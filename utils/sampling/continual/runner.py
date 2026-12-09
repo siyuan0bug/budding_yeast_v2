@@ -69,6 +69,8 @@ class ContinualConfig:
     retrain_final: bool = False  # Optional cold-start 200-epoch retrain on final 10k cohort.
     candidate_window: str = 'persistent'  # 'persistent' (full 85k) or 'disjoint_shard' (10 x 8.5k per seed random_order).
     generation_mode: str = 'projected'  # 'projected' (legacy legal bank) or 'continuous' (pool-free Track 2 synthesis).
+    compass_permute_step_b: bool = False  # R35 ablation: within-context permutation of Step B 2-way epistasis scores.
+    compass_permute_step5: bool = False  # R35 ablation: within-(order,context) permutation of Step 5 g_epi_norm.
 
     def validate(self):
         if self.workers < 1:
@@ -520,7 +522,9 @@ def run_continual(
               if method == 'hggs_gf_mgs' else None)
         oed_search_size = len(shards[0]) if shards else max(1, len(ordered_pool) // acq_rounds)
         generator = (GeneratedRounds(directory, cfg, method, cohorts, pool, lhs_config, device, continual.workers, gf,
-                                     generation_mode=continual.generation_mode, oed_search_size=oed_search_size)
+                                     generation_mode=continual.generation_mode, oed_search_size=oed_search_size,
+                                     compass_permute_step_b=continual.compass_permute_step_b,
+                                     compass_permute_step5=continual.compass_permute_step5)
                      if generating else None)
         selector = RoundSelector(method, final_budget-initial_budget, child_seed(cfg.seed, 'selection', 0), state_dir,
                                  initial_budget=initial_budget, candidate_window=continual.candidate_window)
