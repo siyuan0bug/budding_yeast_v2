@@ -8,6 +8,7 @@
 - [研究记录](journal.md)：R01起的假设、对照、关键观察、局限及决策链；负结果保留。
 - [证据版本清单](evidence_manifest.json)：被引用报告的路径、SHA256。哈希不替代科学核验。
 - [正式结果导航](../LEADERBOARD.md)：baseline、多seed与历史协议入口。
+- [双 Agent 交接信箱](handoff/README.md)：Astra (`*_proposal.md`) × Antigravity (`*_report.md`) 轻量协作目录（规范见 [DUAL_AGENT_HANDOFF.md](../../shared/DUAL_AGENT_HANDOFF.md)）。
 
 本目录记录是单一事实来源，禁止在平台各自的memory中维护互相冲突的“最新状态”。本目录的研究记录、状态与证据索引可以随仓库纳入版本管理；机械盘原始实验结果不自动随Git同步。当前未自动提交任何更改。
 

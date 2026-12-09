@@ -9,6 +9,7 @@
 - [证据版本清单](evidence_manifest.json)：已核验分析报告、审计 JSON 与未来实验目录的路径及 SHA256。
 - [神经算子榜单](../LEADERBOARD.md)：统一新协议主榜框架与 2026-10-30 历史单种子归档对照。
 - [历史技术档案目录](../notes/)：完整保留原始模型全景、坏例诊断、调控图契约与 18 标准基线审计。
+- [双 Agent 交接信箱](handoff/README.md)：Astra (`*_proposal.md`) × Antigravity (`*_report.md`) 轻量协作目录（规范见 [DUAL_AGENT_HANDOFF.md](../../shared/DUAL_AGENT_HANDOFF.md)）。
 
 本目录记录是神经算子路线的单一事实来源，禁止在平台私有 memory 中维护第二份互相冲突的“最新状态”。
 

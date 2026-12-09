@@ -14,6 +14,7 @@
 | [数据生成速查](shared/DATA_GENERATION_QUICKSTART.md) | Budding / Fission 数据生成命令速查 |
 | [数据生成代码走读](shared/BUDDING_RANDOM_WALKTHROUGH.md) | `budding_random` 采样与仿真流程走读 |
 | [Fission 跨物种扩展](shared/FISSION_EXTENSION.md) | 裂殖酵母 16 变量 / 58 参数跨系统契约与兼容边界 |
+| [双 Agent 科研协作规范](shared/DUAL_AGENT_HANDOFF.md) | Codex (Astra) 出方案 × Antigravity 实施回传的省额度交接协议与模板 |
 
 ---
 
