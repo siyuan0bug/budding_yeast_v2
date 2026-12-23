@@ -55,11 +55,12 @@ def test_standard_forward_backward_all_inputs_and_checkpoint(name):
 
 
 def test_selected_directory_and_registry_have_no_modified_baseline_aliases():
-    expected={'unet','mlp','resnet','kan','transformer','mamba','deeponet','fno','wno','mwt','gnot','transolver','lno',
+    expected={'unet','mlp','resnet','kan','transformer','mamba','deeponet','fno','wno','mwt','gnot','transolver',
+              'latent_no','laplace_no','fnox','hp_fnox','hp_fnoc','saot','coevol_no','kano',
               'neural_ode','sc_fno','bregman_fno','lamo','konode'}
     assert set(BASELINE_REGISTRY)==expected
     for old in ('pure_fno','pure_wno','fno1d','fno_ref','wno_ref','mwt_ref','resnet_film',
-                'gcgnet','noble','ncflow','icon','itransformer','dlinear','bregman_wno'):
+                'gcgnet','noble','ncflow','icon','itransformer','dlinear','bregman_wno','lno'):
         assert old not in MODEL_REGISTRY
         with pytest.raises(ValueError,match='removed'):
             YeastLitModule(model_name=old,loss_type='mse_only')
