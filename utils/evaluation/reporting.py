@@ -107,7 +107,10 @@ def organized_metrics(summary,*,source=None):
             if key in summary:core_block[key]=summary[key]
         if summary.get('all_variables'):
             core_block['MAE']=summary['all_variables']['MAE']
-        for key in ('rmse','safe_sample_channel_rel_l2','median_safe_rel_l2','p90_safe_rel_l2',
+        for key in ('rmse','nmse','nrmse','nmae','nmaxe','valid_channel_r2',
+                    'mean_sample_nrmse','median_sample_nrmse','p90_sample_nrmse',
+                    'worst_10pct_mean_nrmse','max_sample_nrmse','std_sample_nrmse',
+                    'safe_sample_channel_rel_l2','median_safe_rel_l2','p90_safe_rel_l2',
                     'six_group_accuracy','division_count_mae'):
             if key in summary:
                 out_key='RMSE' if key=='rmse' else key
@@ -178,7 +181,7 @@ def save_real_evaluation(predictions,targets,names,output,*,plots=False,plot_wor
                 bio_tag = f" | Pred={p_grp} (Div:{t_div}->{p_div})"
             title=f"{name} | {label}{bio_tag} | Fit={fit_tag} | {description}\n"
             title+=f"bVRMSE={row['bounded_vrmse']:.4f} | R2+={row['r2_pos']:.4f} | SafeRelL2={row['safe_rel_l2']:.4f} | MAE={row['MAE']:.5f} | RMSE={row['RMSE']:.4f} | All {targets.shape[1]} variables\n"
-            title+=f"Secondary: MSE={row['MSE']:.5f} | Corr={row['correlation']:.5f} | Rel-L2={row['rel_l2']:.5f} (sample/channel, physical)\n"
+            title+=f"Secondary: MSE={row['MSE']:.5f} | Corr={row['correlation']:.5f} | Rel-L2={row['rel_l2']:.5f} (sample/channel, physical) | NMSE={row['NMSE']:.4f} | NMAE={row['NMAE']:.4f}\n"
             title+='\n'.join(textwrap.wrap('Mutations: '+get_real_mutations_str(name,system.system_id),width=160))
             tasks.append((p,y,title,str(images/(str(name).replace('/','_')+'.png')),
                           nrows,cols,system.horizon,system.variable_names))

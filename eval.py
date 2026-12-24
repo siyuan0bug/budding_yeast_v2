@@ -10,7 +10,9 @@ for _p in [_repo_root, _current_dir]:
 
 from pathlib import Path
 from budding_yeast_v2.utils.evaluation.checkpoints import load_model_from_checkpoint
-from budding_yeast_v2.utils.evaluation.metrics import summarize, per_sample_metrics, RELATIVE_L2_METRIC_VERSION
+from budding_yeast_v2.utils.evaluation.metrics import (
+    summarize, per_sample_metrics, channel_reference_scales, RELATIVE_L2_METRIC_VERSION,
+)
 from budding_yeast_v2.utils.evaluation.reporting import _render_and_save_plot, render_prediction_plots, save_real_evaluation
 from budding_yeast_v2.data.dataset_archive import atomic_json
 
@@ -123,6 +125,7 @@ def evaluate_dataset(model, dm, dataset, indices, device, mean_y, std_y, seed, s
     all_p_real = torch.cat(all_p_real_list, dim=0)          # (N, param_dim)
 
     # 2. 向量化构建 CSV 记录与画图任务
+    scales = channel_reference_scales(all_targets) if len(all_targets) else None
     csv_rows = []
     plot_tasks = []
     N = len(indices)
@@ -136,13 +139,17 @@ def evaluate_dataset(model, dm, dataset, indices, device, mean_y, std_y, seed, s
         target_i = all_targets[i] # (V, T)
         p_real_i = all_p_real[i].numpy()
         
-        metrics = per_sample_metrics(pred_i, target_i)
+        metrics = per_sample_metrics(pred_i, target_i, channel_scales=scales)
         csv_rows.append({
             'Mutant': m_name,
             'Pattern': p_label,
             'Relative_L2_Version': RELATIVE_L2_METRIC_VERSION,
             'MAE': metrics['MAE'],
             'MSE': metrics['MSE'],
+            'NMSE': metrics['NMSE'],
+            'NRMSE': metrics['NRMSE'],
+            'NMAE': metrics['NMAE'],
+            'NMaxE': metrics['NMaxE'],
             'Relative_L2': metrics['rel_l2'],
             'Correlation': metrics['correlation']
         })
@@ -184,7 +191,7 @@ def write_supplementary_label_metrics(rows, indices, dm, path):
     labels = getattr(dm, 'pattern_group_labels', None)
     divisions = getattr(dm, 'observed_division_counts', None)
     with open(path, 'w', newline='', encoding='utf-8') as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer = csv.DictWriter(handle, fieldnames=fields, extrasaction='ignore')
         writer.writeheader()
         for row, idx in zip(rows, indices):
             if str(row['Mutant']) != str(dm._mutant_names[idx]):
@@ -278,8 +285,13 @@ def evaluate_model_on_datamodule(model, dm, device=None, save_dir=None, seed=42,
 
     # ======== 4. 输出 CSV 记录 (立即落盘) ========
     def write_csv(rows, path):
+        base_fields = ['Mutant', 'Pattern', 'Relative_L2_Version', 'MAE', 'MSE', 'Relative_L2', 'Correlation']
+        if rows and 'NMSE' in rows[0]:
+            fieldnames = ['Mutant', 'Pattern', 'Relative_L2_Version', 'MAE', 'MSE',
+                          'NMSE', 'NRMSE', 'NMAE', 'NMaxE', 'Relative_L2', 'Correlation']
+        else:
+            fieldnames = base_fields
         with open(path, 'w', newline='', encoding='utf-8') as f:
-            fieldnames = ['Mutant', 'Pattern', 'Relative_L2_Version', 'MAE', 'MSE', 'Relative_L2', 'Correlation']
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
             for row in rows:

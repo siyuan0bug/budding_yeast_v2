@@ -9,7 +9,7 @@
 | 文档 | 内容 |
 | :--- | :--- |
 | [数据与归一化](shared/DATASETS_AND_NORMALIZATION.md) | `offline_pools/` 离线池、`5k → 30k` 共享划分、seed 隔离与冻结归一化 |
-| [损失与评测](shared/LOSSES_AND_PHYSICS_CONSTRAINTS.md) | `rel_l2_safe` 零超参训练损失、物理空间客观指标（`bVRMSE/MSE/MAE/Corr`）与选模契约 |
+| [损失与评测](shared/LOSSES_AND_PHYSICS_CONSTRAINTS.md) | `rel_l2_safe` 零超参训练损失、物理空间与通道归一化客观指标（`NMSE/NRMSE/NMAE/bVRMSE/R²/MAE/MSE/Corr`）与选模契约 |
 | [样本字段契约](shared/DATASET_SAMPLE_CONTRACT.md) | 离线池与数据集的张量/元数据字段规范 |
 | [数据生成速查](shared/DATA_GENERATION_QUICKSTART.md) | Budding / Fission 数据生成命令速查 |
 | [数据生成代码走读](shared/BUDDING_RANDOM_WALKTHROUGH.md) | `budding_random` 采样与仿真流程走读 |

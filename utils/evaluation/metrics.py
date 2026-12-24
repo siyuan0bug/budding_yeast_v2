@@ -30,6 +30,72 @@ def channel_reference_scales(targets, var_floor=BOUNDED_VRMSE_VAR_FLOOR):
     return torch.where(scale > 1e-12, scale, torch.ones_like(scale))
 
 
+def normalized_channel_errors(predictions, targets, *, channel_scales=None,
+                              var_floor=BOUNDED_VRMSE_VAR_FLOOR):
+    """Dataset-scale channel-normalized signed errors in physical units.
+
+    Mathematically identical to Z-score normalizing predictions and targets per
+    channel using frozen test-set scale ``s_v = channel_reference_scales(targets)``
+    (mean subtraction cancels in ``p_hat - y_hat``):
+      - varying channels (Var > var_floor): ``s_v = Std_{i,t}(y_{i,v,t})``
+      - constant conserved channels (Var <= var_floor): ``s_v = RMS_{i,t}(y_{i,v,t})``
+      - identically zero channels (scale <= 1e-12): ``s_v = 1.0``
+    """
+    p = torch.as_tensor(predictions, dtype=torch.float64)
+    y = torch.as_tensor(targets, dtype=torch.float64, device=p.device)
+    if p.shape != y.shape or p.ndim not in (2, 3):
+        raise ValueError('Expected aligned V,T or N,V,T physical trajectories')
+    if p.ndim == 2:
+        p, y = p[None], y[None]
+    if not torch.isfinite(p).all() or not torch.isfinite(y).all():
+        raise ValueError('normalized_channel_errors requires finite prediction and truth')
+    scales = (channel_reference_scales(y, var_floor=var_floor)
+              if channel_scales is None
+              else torch.as_tensor(channel_scales, dtype=torch.float64, device=p.device))
+    if scales.ndim != 1 or len(scales) != y.shape[1]:
+        raise ValueError('channel_scales must be a 1D tensor matching the channel count V')
+    return (p - y) / scales.view(1, -1, 1).clamp_min(1e-12)
+
+
+def channel_r2_metrics(predictions, targets, *, var_floor=BOUNDED_VRMSE_VAR_FLOOR):
+    """Per-channel global R^2 averaged over non-constant channels.
+
+    Matches valid_channel_correlation: constant or identically zero channels
+    (Var_{i,t}(y_{i,v,t}) <= var_floor) are excluded from the R^2 mean and counted
+    in undefined_r2_channels instead of dividing 0/0 or arbitrarily setting R^2=0.
+    """
+    p = torch.as_tensor(predictions, dtype=torch.float64)
+    y = torch.as_tensor(targets, dtype=torch.float64, device=p.device)
+    if p.shape != y.shape or p.ndim not in (2, 3):
+        raise ValueError('Expected aligned V,T or N,V,T physical trajectories')
+    if p.ndim == 2:
+        p, y = p[None], y[None]
+    if not torch.isfinite(p).all() or not torch.isfinite(y).all():
+        raise ValueError('channel_r2_metrics requires finite prediction and truth')
+    g_var = y.var(dim=(0, 2), unbiased=False)
+    valid = g_var > var_floor
+    undefined = int((~valid).sum())
+    if not bool(valid.any()):
+        return None, undefined
+    mse_v = (p - y).square().mean(dim=(0, 2))
+    r2_v = 1.0 - mse_v[valid] / g_var[valid]
+    return float(r2_v.mean()), undefined
+
+
+def _normalized_scalar_metrics(p, y, *, channel_scales=None, var_floor=BOUNDED_VRMSE_VAR_FLOOR):
+    norm_err = normalized_channel_errors(p, y, channel_scales=channel_scales, var_floor=var_floor)
+    nmse = float(norm_err.square().mean())
+    nrmse = float(math.sqrt(max(nmse, 0.0)))
+    nmae = float(norm_err.abs().mean())
+    nmaxe = float(norm_err.abs().amax(dim=-1).mean())
+    return {
+        'NMSE': nmse,
+        'NRMSE': nrmse,
+        'NMAE': nmae,
+        'NMaxE': nmaxe,
+    }
+
+
 def bounded_vrmse_channels(predictions, targets, *, channel_scales=None,
                            var_floor=BOUNDED_VRMSE_VAR_FLOOR, cap=BOUNDED_VRMSE_CAP):
     """Per-sample, per-channel bounded VRMSE in [0, cap] (The Well / ODEBench R2+ twin).
@@ -149,7 +215,7 @@ def relative_error_decomposition(pred, target, *, variable_names=None, eps=PHYSI
             for i, name in enumerate(names)])
 
 
-def calculate_metrics(pred, target, eps=PHYSICAL_RELATIVE_L2_EPS):
+def calculate_metrics(pred, target, eps=PHYSICAL_RELATIVE_L2_EPS, *, channel_scales=None):
     # 动态适应维度：正常传入的 pred 和 target 形状是 (Batch, Vars, Time)
     if pred.dim() == 3:
         B, V, T = pred.shape
@@ -188,18 +254,21 @@ def calculate_metrics(pred, target, eps=PHYSICAL_RELATIVE_L2_EPS):
     correlation = (cov / (std_prod + 1e-8)).mean()
 
     # ==========================================
-    # 3. 计算 MAE 和 MSE
+    # 3. 计算 MAE 和 MSE（以及测试集冻结尺度线性归一化指标）
     # ==========================================
     # 对于这两个绝对绝对误差指标，不管展平算还是先求变量再求平均，数学上是完全等价的
     mae = torch.mean(torch.abs(pred_v - target_v))
     mse = F.mse_loss(pred_v, target_v)
 
-    return {
+    result = {
         'Relative L2': rel_l2.item(),
         'Correlation': correlation.item(),
         'MAE': mae.item(),
         'MSE': mse.item(),
     }
+    if pred.dim() in (2, 3):
+        result.update(_normalized_scalar_metrics(pred, target, channel_scales=channel_scales))
+    return result
 
 
 def trajectory_relative_errors(predictions, targets):
@@ -213,7 +282,7 @@ def trajectory_relative_errors(predictions, targets):
 def per_sample_metrics(prediction, target, *, channel_scales=None,
                        fit_threshold=BOUNDED_VRMSE_FIT_THRESHOLD):
     p,y=torch.as_tensor(prediction),torch.as_tensor(target)
-    values=calculate_metrics(p,y)
+    values=calculate_metrics(p,y,channel_scales=channel_scales)
     bv=bounded_vrmse_channels(p,y,channel_scales=channel_scales)[0]
     safe_rel=safe_sample_channel_relative_errors(p,y,channel_scales=channel_scales)[0]
     bv_mean=float(bv.mean())
@@ -223,6 +292,10 @@ def per_sample_metrics(prediction, target, *, channel_scales=None,
                 fit_pass=bool(bv_mean<=float(fit_threshold)),
                 MAE=values['MAE'],
                 RMSE=float(math.sqrt(max(values['MSE'],0.0))),
+                NMSE=values['NMSE'],
+                NRMSE=values['NRMSE'],
+                NMAE=values['NMAE'],
+                NMaxE=values['NMaxE'],
                 safe_rel_l2=float(safe_rel.mean()),
                 MSE=values['MSE'],
                 correlation=values['Correlation'],
@@ -249,6 +322,9 @@ def summarize(predictions, targets, system_id=None):
     if not len(y):return result
     rel=trajectory_relative_errors(p,y).numpy()
     scales=channel_reference_scales(y)
+    norm_err=normalized_channel_errors(p,y,channel_scales=scales)
+    sample_nrmse=norm_err.square().mean(dim=(1,2)).sqrt().numpy()
+    r2_mean,r2_undef=channel_r2_metrics(p,y)
     bv=bounded_vrmse_channels(p,y,channel_scales=scales)
     sample_bv=bv.mean(dim=1).numpy()
     sample_r2p=(1.0-bv.square()).mean(dim=1).numpy()
@@ -273,23 +349,42 @@ def summarize(predictions, targets, system_id=None):
         fit_pass_rate=float(fit_ok.mean()),
         fit_pass_threshold=float(BOUNDED_VRMSE_FIT_THRESHOLD),
         rmse=float(math.sqrt(max(metrics['MSE'],0.0))),
+        nmse=metrics['NMSE'],
+        nrmse=metrics['NRMSE'],
+        nmae=metrics['NMAE'],
+        nmaxe=metrics['NMaxE'],
+        valid_channel_r2=r2_mean,
+        undefined_r2_channels=r2_undef,
+        mean_sample_nrmse=float(sample_nrmse.mean()),
+        median_sample_nrmse=float(np.median(sample_nrmse)),
+        p90_sample_nrmse=float(np.quantile(sample_nrmse,.9)),
+        p95_sample_nrmse=float(np.quantile(sample_nrmse,.95)),
+        worst_10pct_mean_nrmse=float(np.sort(sample_nrmse)[-max(1,int(np.ceil(.1*len(sample_nrmse)))):].mean()),
+        max_sample_nrmse=float(sample_nrmse.max()),
+        std_sample_nrmse=float(sample_nrmse.std(ddof=0)),
         safe_sample_channel_rel_l2=float(sample_safe_rel.mean()),
         median_safe_rel_l2=float(np.median(sample_safe_rel)),
         p90_safe_rel_l2=float(np.quantile(sample_safe_rel,.90)),
         metric_definition='primary_metric: mean_bounded_vrmse = mean_i,v min(RMSE_iv/sigma_iv, 1.0) '
                           'with zero-var fallback to frozen dataset channel scale s_v^ref '
                           '(The Well VRMSE / ODEBench R2+ = 1 - bVRMSE^2, fit_pass <= 0.50); '
+                          'channel-normalized metrics (NMSE, NRMSE, NMAE, NMaxE, valid_channel_r2): '
+                          'evaluated in frozen test-set per-channel normalized space (p-y)/s_v^ref '
+                          'with zero-variance fallback to channel RMS then 1.0, plus valid_channel_r2 '
+                          'excluding zero-variance channels; '
                           'safe_sample_channel_rel_l2: mean_i,v RMSE_t(p_iv, y_iv)/sqrt(mean_t(y_iv^2)+(s_v^ref)^2), '
                           'physical, zero hyperparameters, no cap; '
                           'physical absolute metrics: MAE and RMSE=sqrt(MSE); '
                           'legacy compatibility: sample_channel_rel_l2 (eps=0.01) and macro_trajectory_rel_l2 retained.')
     if system_id=='budding':
         from budding_yeast_v2.data.systems.budding.pattern_groups import pattern_group_metadata
+        core_r2,core_r2_undef=channel_r2_metrics(p[:,core],y[:,core])
         truth,pred=pattern_group_metadata(y.numpy()),pattern_group_metadata(p.numpy())
         matrix=np.zeros((6,6),dtype=np.int64)
         np.add.at(matrix,(truth['pattern_group_ids'],pred['pattern_group_ids']),1)
         total_n=int(matrix.sum())
-        result.update(six_group_accuracy=float(np.trace(matrix)/total_n) if total_n else 0.0,
+        result.update(core_9_valid_channel_r2=core_r2,core_9_undefined_r2_channels=core_r2_undef,
+                      six_group_accuracy=float(np.trace(matrix)/total_n) if total_n else 0.0,
                       six_group_confusion=matrix.tolist(),division_count_mae=float(np.abs(
                           truth['observed_division_counts']-pred['observed_division_counts']).mean()))
     return result
