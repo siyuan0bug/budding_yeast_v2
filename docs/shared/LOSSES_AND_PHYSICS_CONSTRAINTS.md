@@ -27,7 +27,9 @@ $$
 
 ## 2. 锁定评测指标体系（物理空间，R30 正式定案）
 
-所有评测均在**反归一化后的真实物理浓度空间**（`utils/evaluation/metrics.py`，版本号 `metric_version = physical_bvrmse_safe_rel_l2_v4`，输出 schema `v6`）执行，固定分为三组核心指标（并同步写入 `global_metrics_denorm.json` 顶部 `core_metrics`、`per_mutant_metrics.csv`、`performance.csv` 与 `performance.png`）：
+所有评测均在**反归一化后的真实物理浓度空间**（`utils/evaluation/metrics.py`，版本号 `metric_version = physical_bvrmse_safe_rel_l2_v4`，输出 schema `v6`）执行，分为三组通用指标和芽殖酵母专用指标。
+
+2026-12-26 更新了[采样汇总](../../utils/sampling/benchmark/reports.py)。每个已评测队列在 `performance.csv` 各占一行，包含四个归一化误差、有效通道 R² 和七个样本 NRMSE 统计量。逐样本 CSV 单独记录四个归一化误差，队列统计以全局 JSON 的 `trajectory_metrics` 为准。持续训练只报告一个终点时无 `performance.png` 学习曲线。旧模型补写范围见[采样指南](../sampling/GUIDE.md)。
 
 1. **主指标：波形相对精度（对齐 *The Well* NeurIPS 2024 + *ODEBench* ICLR 2024）**
    - **`mean_bounded_vrmse`**（`primary_metric`）：对每样本 $i$、每变量 $v$，
@@ -45,7 +47,7 @@ $$
    - **零泄漏独立归一化口径**：在 `eval.py`、`reporting.py`、`metrics.py` 中，每个测试队列（`real_mutants`、`lhs_test`、`mutation_test`）**各自独立**基于自身真实轨迹 $Y_{\text{test}}$ 冻结 `channel_reference_scales` $s_v^{\text{ref}}$（变化通道取测试集 $\text{Std}_{i,t}(y_{i,v,t})$；仅单样本/退化常数子集触发全局 $\text{RMS}_v \to 1.0$ 保护），所有对比方法在同一测试集内严格共用同一组 $s_v^{\text{ref}}$。
    - **输出指标**（等价于以 $s_v^{\text{ref}}$ 线性 Z-score 化后的无量纲误差 $\hat{p}-\hat{y}=(p-y)/s_v^{\text{ref}}$，同步输出至 `all_39_vars`/`all_16_vars`、`core_9_vars`、`core_metrics` 与逐样本 CSV）：
      - **`NMSE`**：$\text{mean}_{i,v,t}\big((\hat{p}_{i,v,t}-\hat{y}_{i,v,t})^2\big)$（全动态通道即 $\text{mean}_v(\text{MSE}_v / \text{Var}_v)$）；
-     - **`NRMSE`**：全局 $\sqrt{\text{NMSE}}$，另在 `summarize`/`core_metrics` 报告样本级分布 **`mean_sample_nrmse`**、**`median_sample_nrmse`**、**`p90_sample_nrmse`**、**`p95_sample_nrmse`**、**`worst_10pct_mean_nrmse`**、**`max_sample_nrmse`**、**`std_sample_nrmse`**；
+     - **`NRMSE`**：全局 $\sqrt{\text{NMSE}}$，另在 `summarize` 和 `trajectory_metrics` 报告样本级分布 **`mean_sample_nrmse`**、**`median_sample_nrmse`**、**`p90_sample_nrmse`**、**`p95_sample_nrmse`**、**`worst_10pct_mean_nrmse`**、**`max_sample_nrmse`**、**`std_sample_nrmse`**；
      - **`NMAE`**（$\text{mean}_{i,v,t}|\hat{p}_{i,v,t}-\hat{y}_{i,v,t}|$）与 **`NMaxE`**（$\text{mean}_{i,v}\max_t |\hat{p}_{i,v,t}-\hat{y}_{i,v,t}|$，捕获脉冲尖峰误差）；
      - **`valid_channel_r2`**（`channel_r2_metrics`）：对齐 `valid_channel_correlation` 排除 $\text{Var}_{i,t} \le 10^{-10}$ 常数通道并计数 `undefined_r2_channels`，计算全局通道平均 $R^2 = 1 - \text{MSE}_v / \text{Var}_v$（Budding 另输出 `core_9_valid_channel_r2`）。
 4. **芽殖酵母领域生物学动力学指标**（`pattern_groups.py` 物理规则树，仅用于 `budding`）

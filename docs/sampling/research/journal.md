@@ -6,6 +6,18 @@
 
 ## 接手先读：当前快照
 
+- 2026-12-26 [正式十项复核与损失同步](../BASELINE_AUDIT_2026-12-26.md)。取代下方早期的 nRMSE 反馈约定。Breed 和 OGAS 在训练批次读取当前主损失的逐轨迹值，默认 rel_l2_safe。分别保留正向标准化偏差与历史缓冲，恢复和验收检查损失名。HGGS 的映射与 35k 标签单列。150 项 CPU 测试通过，30 条预览与原计划相符。未启动正式训练或真实求解。
+
+- 2026-12-26 [OGAS 与 Breed 来源复核](../BASELINE_AUDIT_2026-12-26.md)。SC24 作者仓库 32188219 固定 Melissa 5c06ee9a。保留本批 Breed 的 mixed_nrmse 版本。OGAS 连续模式采用 Melissa be91967 的加法 MLP、单位区间扩散和新抽参考样本，轮内分散 100 次更新。138 项 CPU 测试通过，未启动正式训练或调用真实 ODE。
+- 2026-12-26 [Breed 与正式验收](../BASELINE_AUDIT_2026-12-26.md)更新。训练批次 nRMSE 正偏差按 ID 累计，最近 450 个不同亲代与作者 LastN 对照一致。十轮生成模拟账本和三份冻结输入通过检查。137 项 CPU 测试通过，30 条预览与原计划一致。OGAS 仅提出版本建议，HGGS 子代处理不变。未启动正式训练和真实 ODE。下两条保留修订前记录。
+- 2026-12-26 [10 项基线复核](../BASELINE_AUDIT_2026-12-26.md)保留 nRMSE 反馈建议。记录 Breed 重评顺序、OGAS 版本差异、HGGS 离散映射与产物验收限制。未改算法。队列恢复 12 项、每卡 3 项、ODE 5 项，内存门槛统一 100 GiB。128 项针对性 CPU 测试通过，30 项预览与计划一致，未正式运行。
+- 2026-12-26 [作者源码复核](../BASELINE_DESIGN_2026-12-25.md)校正连续模式的 OGAS 逐轨迹相对误差、Breed 轮末分批正向偏差。主模型损失及 HGGS 子代映射保持原样。[运行指南](../GUIDE.md)补充共享输入和调度守卫。30 条预览与原计划一致，116 项 CPU 测试通过，未训练或调用真实 ODE。
+- 2026-12-26 [LHS 批次计划](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100_lhs10/plan.json)已准备，训练未启动。[旧指标写回清单](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/metric_writeback_20261226/manifest.json)与[运行说明](../GUIDE.md)已同步。
+
+- 2026-12-25 旧模型重评和损失诊断见[独立汇总](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/reeval_30k_mutation_7cdcc17_20261225/README.md)。LHS-Matched-141 的 30 项仅完成配置检查。
+
+- 2026-12-25 基线审阅见[十项名单](../BASELINES.md)和[采样域审计](../SAMPLING_DOMAIN_AUDIT_2026-12-25.md)。以下原有研究快照及历史结果保留。
+
 - **最新已完成结果（2026-12-06 23:45，commit `066da6a`）：R34c COMPASS v3（纯原创、零 `lev_ll`）三种子正式训练全部完成（3/3 `rc=0`，`75,000/75,000` ODE 零失败，总耗时仅 2.97h / ODE 仅 33.3 分钟）**——见下文[R34c：COMPASS v3](#4-r34ccompass-v3-纯原创去-lev_ll-升级与三种子完成结果2026-12-06commit-066da6a)。
   - **重大突破：首个无候选池、单模型（$M=1$）、零 `lev_ll` 击败 `power` 与 `random` 的 Track 2 方法**：`real_mutants mean_bounded_vrmse = 0.2586±0.0060`（**`seed_42 = 0.2508`、`112/126 = 88.9%` 已单种子超越全场 #1 `lev_ll` 均值 `0.2519`**；`seed_123 = 0.2599`、`seed_1024 = 0.2653`），较 v2（`0.2723`）再降 **`-0.0137`**、较 v1（`0.3054`）累计暴降 **`-0.0468`（`-15.3%`）**；总榜跃升至 **15 方法第 #5**，3/3 完胜全部 4 个 Track 2 基线（胜最强 T2 基线 `hggs_gf_mgs 0.2872` **`-0.0286 / -10.0%`**）并超越 4 个 Track 1 池选基线（`power 0.2591` / `random 0.2614` / `lcmd_ll 0.2733` / `physics_pre 0.2733`）。
   - **多项核心指标已直接反超全场 #1 `lev_ll`**：`Easy(54): 0.1162 vs 0.1266`、`Med: 0.1941 vs 0.1970`、`6G: 83.3% vs 81.7%`、`DivE: 0.217 vs 0.241`、`MutTest: 0.2702 vs 0.2781`、`P3(G1停滞): 0.2903 vs 0.3011`（较 v2 暴降 `-0.1084`）、`P5b: 0.2051 vs 0.2249`、`mdt=150: 0.2707`（**15 方法 #1**）、`mdt=160: 0.1737`（**15 方法 #1**）；`MSE` 由 `3.005` 骤降至 `1.911`（`-36.4%`）；25k 生成样本 0 条 `k>=4` 超纲、0 条 `GAL` 违规（`0/9,701`）。
@@ -1207,3 +1219,47 @@ R32 批实验准备：后续共同轮式实验采用精简结果布局，逐名�
   1. **精确 MSE 恒等分解（最大残差 `< 1.2e-9`）**：物理 MSE 中水平+幅值占 `84.5%–91.0%`（尺度归一化 `nMSE` 中仍占 `70.0%–77.1%`），逐样本真值矩校正（事后参照）可将 `bVRMSE` 降低 **`+12.57% ~ +15.24%`**、物理 MSE 降 `-65% ~ -85%`；但 `MASS` 通道形状占 **`60.5%`**，即使真值矩校正也几乎无法修复分裂计数错判。
   2. **门控 1 未通过（`0/6`）**：物理空间加性固定校准（`G_fix = -28.4% ~ -36.9%`）与输入条件 Ridge（`G_cond = -44.0% ~ -56.5%`，`I = -14.5 ~ -19.6 pp`，负值率飙至 `17.2%–18.1%`）虽在 3/6 运行上降低了高幅值离群点主导的物理 MSE，却因多尺度非负通道失配严重破坏 `div0_correct` 低方差轨迹的 `bVRMSE`（贡献 `~80%` 退化）。
   3. **门控 3 全票通过（`6/6` → `GO_EVENT_BOUNDARY_DIAGNOSTIC`）**：边界事件仅占 `2.52%–3.52%`，剔除后非边界分裂计数错判率仍高达 **`7.11% – 12.23%`**（6/6 ≥ 5%），条件校准相对降幅仅 `-3.2% ~ +4.4%`（6/6 < 20%），且错判样本在输入空间具备良好 1-NN 邻域支持。已通过 [R39_report.md](handoff/R39_report.md) 交回 Astra 设计下一轮独立事件门限诊断或重权衡 Fission 外部验证。
+
+### 2026-12-25 基线复核（无训练，不变更 COMPASS 研究编号）
+
+见 [采样方案第 2、4 节](../BASELINE_DESIGN_2026-12-25.md)。连续模式按作者发布配置分别计算 OGAS 与 Breed 引导名额，失败后按缺额补采。新增确定性 NTK-MinVar-LL，三个种子合成小池与作者 MinVar 的 18 次选择顺序一致。tests/test_round_baseline_fidelity.py 覆盖配额、故障恢复、重试上限与显式雅可比对照。此记录不含正式精度结果。完整规模资源、生成域与 HGGS 真值 GF 仍待验证。
+
+### 2026-12-25 HGGS 独立实现及 NTK 资源核验
+
+新增 `hggs_full`，保留旧入口。检查真实 GF 算法、五次补选、MGS 亲代与分层、同类失败补采和恢复。LHS 训练侧参数配合模拟残差产生 1,500 个唯一候选，无 ODE 调用。相关 15 项测试通过。共享 GPU 3 上 NTK-MinVar 使用随机初始化 FNO 和合成输入，末轮 27,500 + 8,500 选 2,500 完成，584.72 秒，PyTorch 峰值分配 14.788 GiB。详见 [设计与证据](../BASELINE_DESIGN_2026-12-25.md)。未开展训练或精度评测。
+
+### 2026-12-25 NTK-MinVar 末层迹核校正
+
+按作者普通 NTK 对照对输出求和，保持单位正则。显式雅可比与尺度敏感样例通过，合计 12 项测试通过。独立构造核交给作者 MinVar，三个种子共 18 次选择均一致。CPU 合成输入 2,750 + 850 选 250 和 100 + 2,550 选 2,500 均完成，后者 36.45 秒，峰值 RSS 1.543 GiB，见 scratch/ntk-trace-long.log。GPU 3 余量不足，历史均值核 GPU 结果不再代表现版。无训练、真值查询或 ODE。保留只读测试监控，基线复现后再做初始化消融。
+
+### 2026-12-25 连续生成反馈及迹核 GPU 复测
+
+Breed 恢复适应度平移、按坐标缩小协方差及继承，返回重复亲代改为重抽。OGAS 按实际训练批次收集 RMSE，轮界使用 FIFO 历史并检查断点。35 项针对性测试通过。训练侧 LHS 输入与模拟难度得到 2,500 个互异 Breed 提案，OGAS 两组 300,800 条模拟反馈的队尾行号与来源一致。GPU 3 余量恢复后复测末层迹核，27,500 + 8,500 选 2,500，554.72 秒，峰值分配 14.788 GiB。见 [设计说明第 2、4.2 节](../BASELINE_DESIGN_2026-12-25.md)、scratch/ntk-trace-full-gpu.log 和 scratch/check_round_inputs.log。未改生成域，未启动正式训练或求解 ODE。
+
+### 2026-12-25 HGGS 距离版本与来源域评测
+
+HGGS 专项优先 hggs_full_z，保留原始距离 hggs_full，计划预算不变。两版 dry-run 和 20 项针对性测试通过。continual 默认评测来源域与 real_mutants，两域留出签名仍禁用。历史 Mutation Random seed 42 的跨域误差见 scratch/audit_synth_nrmse.log、scratch/check_ood_inputs.log。已训练模型的 NTK 末轮探针完成 2,500 次选择，383.66 秒，峰值分配 16.94 GiB，见 scratch/check_gpu1_ntk.log。未启动新训练。详见[设计第 4.4、5 节](../BASELINE_DESIGN_2026-12-25.md)。
+
+### 2026-12-25 HGGS-Full-Z 采用统一主模型时程
+
+确认 HGGS-Full-Z 与原始距离对照采用 10k 粗池、GF 2k + 5×600、重新初始化后从 5k 起步、MGS 10×2,500 达到 30k，唯一标签 Q=35k，主模型 47,000 步，辅助 14,100 步。历史 hggs_projected 的 GF 数量相同，最终只有 10k。历史 hggs_gf_mgs 的主时程相同，前五轮代理 GF，后五轮 MGS。旧结果与批次不变。详见[设计第 4.4 节](../BASELINE_DESIGN_2026-12-25.md#44-hggs-专项设计)。
+
+两版 CLI dry-run 和 24 项针对性测试通过。训练侧 LHS 输入探针以模拟响应和模拟残差检查 seed 42、123、1024 的首轮，各生成 2,500 个互异、不重复粗池的提案，A/D 为 1,500/1,000。三次均走排名回退，未验证真实残差的 GMM 分层频率。证据见 scratch/hggs-35k-inputs.log、scratch/hggs-10k-35k-tests.log、scratch/hggs_full_z-35k.json 和 scratch/hggs_full-35k.json。未启动训练或 ODE 求解。
+
+### 2026-12-25 基线审阅续记 · 常规采样域
+
+正式名单确认 6 个池选、3 个生成、1 个 HGGS 专项。NeurIPS 2026 目录核实 Lev、OGAS、tNTK，后者仅取普通核对照。2027 年投稿前复核。历史 12 项队列单列。
+
+本次只读审计核对了目录、冻结边际和三种划分的训练侧参数。Mutation 固定背景 90 列，LHS-Matched 在这些列使用 0.5–1.5 倍 WT。A 的 51 列共用原混合边际时，拟议固定背景 LHS 只需一项。seed 42 的 5k 初始 LHS 在 A 上只有 4,868 种取值。建议先做配对去重与初始化对照，未批准新库。详见[逐列证据与实验方案](../SAMPLING_DOMAIN_AUDIT_2026-12-25.md)。未改 Mutation、采样或训练代码，未建池、求解或训练。
+
+### 2026-12-25 基线审阅续记 · 旧模型重评和训练损失诊断
+
+沿用已有 LHS-Matched-141 和 Mutation。仅保留现行 HGGS-Full-Z 专项，不新增舍入规则。物理插值在项目映射后可能偏向较低离散值，报告为项目适配。十个 LHS 方法共 30 个配置核对通过，38 项针对性测试通过。历史批量启动器仍默认 Mutation 旧名单，持续训练汇总 CSV 未接入新列。未启动新训练，未求解 ODE。
+
+开放诊断沿用原验证最优 checkpoint 和统计。通过 FrozenCohorts.evaluate 对历史 30k Random-Mutation、COMPASS 各三个 seed 和独立 10k Power seed 123 两个已训练的损失对照，用 CPU 重评 mutation_test 和 real_mutants。旧模型未覆盖。10k 的归一化 MSE 在 real_mutants 上 NRMSE 更低，rel_l2_safe 在 mutation_test 上 NRMSE 和两组 bVRMSE 更低。单 seed 不证明 30k 优劣，不按 real 选择损失。三个 30k Random 模型各抽 512 条初始训练数据，固定预测时归一化 MSE 最大通道占比 15.45%–72.49%，rel_l2_safe 为 3.87%–4.81%。该诊断比较输出损失贡献，没有重训。结果和校验见[汇总及明细](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/reeval_30k_mutation_7cdcc17_20261225/README.md)。研究主线编号不变。
+
+### 2026-12-26 基线审阅续记 · 十项调度与原实验指标补写
+
+现行批量入口调度 6 项池选、3 项无池生成和 HGGS-Full-Z，3 个 seed 共 30 项。独立批次目录保留原 Mutation 计划和共享协议。LHS-Matched 为初始化和参数映射参考，生成组后续 25k 由各自算法提案，无新增拉丁分层。HGGS 使用 GF 从 10k 中选初始 5k。本次 30 条命令均通过 continual CLI dry-run，42 项针对性测试通过。未启动训练或 ODE 求解，真实生成与完整训练仍待验证。
+
+采样 performance.csv 追加 12 个字段，记录 4 个归一化误差、有效通道 R² 和 7 项样本 NRMSE 统计。将上次 CPU 重评的 6 个历史 30k 主模型和 2 个 10k 损失对照补写到原目录，核对 8 个 checkpoint 哈希和 41,008 条逐样本记录。只补 mutation_test 与 real_mutants，保留历史 lhs_test 和原字段。共 40 个结果文件，36 个原件备份、4 个补建，6 个 30k 实验通过 verify_result。详见[备份与哈希清单](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/metric_writeback_20261226/manifest.json)。本次为工程维护和旧结果补录，未开启新研究编号。

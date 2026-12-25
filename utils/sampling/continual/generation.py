@@ -23,6 +23,7 @@ from budding_yeast_v2.data.simulation_guards import bounded_ordered_map
 from budding_yeast_v2.data.systems.budding.offline_pool import simulate
 from budding_yeast_v2.utils.experiments.logging import log_event, log_stage
 from budding_yeast_v2.utils.experiments.resources import resource_slot
+from ..baseline.hggs_full import HGGS_DISTANCE
 from ..baseline.breed import BreedConfig, BreedController
 from ..baseline.hggs import HGGSConfig, MultigridGenetic
 from ..baseline.oed import BayesianOED, OEDConfig, temporal_informativeness
@@ -38,8 +39,9 @@ from ..generation.runner import _acquire, _commit, _view, worker_lifecycle
 from ..generation.storage import GeneratedTrainingStore
 from ..ours.compass import CompassConfig, CompassController
 from .continuous_domain import ContinuousBuddingDomain
+from .hggs_full import FullMGSPolicy
 
-GENERATORS = {'hggs_gf_mgs', 'hggs_mgs', 'ogas_round', 'oed_temporal', 'breed', 'random_generate', 'ours_compass'}
+GENERATORS = {*HGGS_DISTANCE, 'hggs_gf_mgs', 'hggs_mgs', 'ogas_round', 'oed_temporal', 'breed', 'random_generate', 'ours_compass'}
 SIM_CHUNK_SIZE = 128
 
 
@@ -143,9 +145,12 @@ class ContinuousPolicy:
         u_init = domain.encode(initial.params, rng=self.rng)
         self.controller = None
         if self.ogas:
-            self.controller = ConditionalOGAS(u_init, self.seed, OGASConfig(width=1024, updates=100), device)
+            self.encoded_rows = u_init
+            self.controller = ConditionalOGAS(u_init, self.seed, OGASConfig(
+                width=1024, updates=100, melissa_mlp=True, discriminator_dropout=0.), device)
         elif self.breed:
-            self.controller = BreedController(u_init, self.seed, BreedConfig(sigma=0.1, exploration=0.3, warmup_cycles=3, capacity=6000))
+            self.encoded_rows = u_init
+            self.controller = BreedController(u_init, self.seed, BreedConfig())
         elif self.hggs:
             self.controller = MultigridGenetic(self.seed, HGGSConfig())
         elif self.oed:
@@ -175,7 +180,7 @@ class ContinuousPolicy:
             raise FloatingPointError(f'Nonfinite training feedback loss for {self.name}')
         return arr
 
-    def refresh(self, inputs, truth, predictor, target=None):
+    def refresh(self, inputs, truth, predictor, target=None, *, feedback=None):
         if self.prepared_target == target:
             return
         if self.oed:
@@ -186,21 +191,13 @@ class ContinuousPolicy:
                     new_u, temporal_informativeness(new_y, channel_scale=self.channel_scale, config=self.oed_config)
                 )
         elif self.ogas:
-            signal = self._per_sample_losses(inputs, truth, predictor)
-            u_all = self.domain.encode(inputs.params, rng=self.rng)
-            order = self.rng.permutation(len(signal))
-            self.controller.observe(
-                u_all[order], signal[order],
-                is_reference=np.asarray(self.reference_flags, dtype=bool)[order],
-            )
-            ref_count = min(2048, max(512, len(inputs.ids)))
-            u_ref = self.domain.sample_prior_u(ref_count, rng=self.rng)
-            self.controller.train_cycle(u_ref)
+            if feedback is None:
+                raise ValueError('Continuous OGAS requires training batch feedback')
+            feedback.apply(self.controller, self.encoded_rows, self.reference_flags, target)
         elif self.breed:
-            signal = self._per_sample_losses(inputs, truth, predictor)
-            u_all = self.domain.encode(inputs.params, rng=self.rng)
-            order = self.rng.permutation(len(signal))
-            self.controller.observe(u_all[order], signal[order])
+            if feedback is None:
+                raise ValueError('Continuous Breed requires training batch feedback')
+            feedback.apply(self.controller, self.encoded_rows, self.reference_flags, target)
         elif self.hggs:
             residual = self._per_sample_losses(inputs, truth, predictor)
             u_all = self.domain.encode(inputs.params, rng=self.rng)
@@ -220,16 +217,28 @@ class ContinuousPolicy:
         limit = max(64, int(count) * 20)
         while len(collected_c) < count and attempts < limit:
             need = max(count - len(collected_c), 8)
-            u_raw = sampler_fn(need)
-            cands, sigs, _ = self.domain.make_candidates(u_raw, tag=tag, extra_seen=local_seen)
-            for ci, si in zip(cands, sigs):
+            if self.breed:
+                u_raw, parents = sampler_fn(need)
+                lineage = {u.tobytes(): info for u, info in zip(u_raw, parents, strict=True)}
+            else:
+                u_raw = sampler_fn(need)
+            cands, sigs, accepted = self.domain.make_candidates(u_raw, tag=tag, extra_seen=local_seen)
+            for ci, si, u in zip(cands, sigs, accepted, strict=True):
                 if len(collected_c) == count:
                     break
+                if self.breed:
+                    parent, variance = lineage[u.tobytes()]
+                    self._child_latents[ci.metadata['generation_proposal_index']] = u
+                    self._child_variances[ci.metadata['generation_proposal_index']] = variance
+                    ci = replace(ci, metadata={**ci.metadata, 'breed_parent_row': parent})
                 collected_c.append(ci)
                 collected_s.append(si)
                 local_seen.add(si)
             attempts += need
         if len(collected_c) < count:
+            if self.ogas or self.breed:
+                raise RuntimeError(f'{tag} guided proposals exhausted after {attempts} draws, '
+                                   f'accepted {len(collected_c)}/{count}')
             # Fallback to prior draws only if degenerate space cannot produce more unique points.
             rem = count - len(collected_c)
             pc, ps, _ = self.domain.sample_prior_candidates(rem, rng=self.rng, tag=f'{tag}_fallback')
@@ -237,71 +246,67 @@ class ContinuousPolicy:
             collected_s.extend(ps)
         return collected_c, collected_s
 
+    def _mixed_chunk(self, count):
+        # Each round maps to one author resampling event. Quantize at round level,
+        # then allocate prefixes by *accepted* rows so failures and resumes refill
+        # the missing source without advancing the controller.
+        if self.ogas:
+            fraction = np.linspace(0., 1. - self.controller.config.exploration, 4)[
+                min(self.controller.cycles - 1, 3)]
+            quantize = int
+            tag = 'ogas'
+        else:
+            fraction = self.controller.guided_fraction()
+            quantize = round
+            tag = 'breed'
+            self._child_variances = {}
+            self._child_latents = {}
+        accepted = self.reference_flags[self.observed:]
+        budget = self.prepared_target - self.observed
+        quota = quantize(budget * fraction)
+        done = accepted.count(False)
+        if (len(accepted) + count > budget or done > quota
+                or len(accepted) - done > budget - quota):
+            raise ValueError(f'{tag} round state incompatible with guided quota')
+        guided = min(count, max(0, quantize((len(accepted) + count) * fraction) - done))
+        explore = count - guided
+        cands, sigs = [], []
+        if explore:
+            cands, sigs, latent = self.domain.sample_prior_candidates(
+                explore, rng=self.rng, tag=f'{tag}_prior')
+            if self.breed:
+                self._child_latents.update((c.metadata['generation_proposal_index'], u)
+                                           for c, u in zip(cands, latent, strict=True))
+        if guided:
+            if self.ogas:
+                unit_box = np.stack([np.zeros(self.domain.latent_dim), np.ones(self.domain.latent_dim)])
+
+                def draw(n):
+                    return self.controller.sample_targets(n, unit_box, exploration=False)[0]
+            else:
+                draw = self.controller.sample_targets
+            extra, signatures = self._draw_continuous_candidates(
+                guided, draw, tag=tag, extra_seen=sigs)
+            cands.extend(extra)
+            sigs.extend(signatures)
+        self.proposals_this_round += count
+        order = self.rng.permutation(count)
+        key = f'{tag}_is_reference'
+        flags = [bool(i < explore) for i in order]
+        chosen = [replace(cands[i], metadata={**cands[i].metadata, key: flag})
+                  for i, flag in zip(order, flags)]
+        diagnostics = dict(reference_flags=flags, guided_queries=guided,
+                           target_fraction=float(fraction), round_guided_quota=quota,
+                           continuous_pool_free=True)
+        if self.breed:
+            diagnostics['sigma'] = float(self.controller.config.sigma)
+        return chosen, [sigs[i] for i in order], diagnostics
+
     def propose_chunk(self, count):
         """Directly synthesize `count` pool-free candidates (zero random-bank projection)."""
         count = int(count)
-        if self.ogas:
-            fraction = min(3, self.controller.cycles - 1) / 3 * (1.0 - self.controller.config.exploration)
-            offset = self.proposals_this_round
-            self.proposals_this_round += count
-            guided = int(np.floor((offset + count) * fraction + 1e-10)) - int(np.floor(offset * fraction + 1e-10))
-            explore = count - guided
-            unit_box = np.vstack((np.zeros((1, self.domain.latent_dim)), np.ones((1, self.domain.latent_dim))))
-            g_c, g_s = ([], [])
-            if guided > 0:
-                g_c, g_s = self._draw_continuous_candidates(
-                    guided, lambda n: self.controller.sample_targets(n, unit_box, exploration=False)[0], tag='ogas'
-                )
-            e_c, e_s = ([], [])
-            if explore > 0:
-                e_c, e_s, _ = self.domain.sample_prior_candidates(explore, rng=self.rng, tag='ogas_prior')
-            cands = g_c + e_c
-            sigs = g_s + e_s
-            flags = [False] * len(g_c) + [True] * len(e_c)
-            order = self.rng.permutation(len(cands))
-            chosen = [
-                replace(cands[i], metadata=dict(cands[i].metadata, ogas_is_reference=bool(flags[i])))
-                for i in order
-            ]
-            chosen_sigs = [sigs[i] for i in order]
-            ordered_flags = [bool(flags[i]) for i in order]
-            return chosen, chosen_sigs, dict(
-                reference_flags=ordered_flags,
-                guided_queries=int(guided),
-                target_fraction=float(fraction),
-                continuous_pool_free=True,
-            )
-        if self.breed:
-            fraction = self.controller.guided_fraction()
-            offset = self.proposals_this_round
-            self.proposals_this_round += count
-            guided = int(np.floor((offset + count) * fraction + 1e-10)) - int(np.floor(offset * fraction + 1e-10))
-            explore = count - guided
-            g_c, g_s = ([], [])
-            if guided > 0:
-                g_c, g_s = self._draw_continuous_candidates(
-                    guided, lambda n: self.controller.sample_targets(n)[0], tag='breed'
-                )
-            e_c, e_s = ([], [])
-            if explore > 0:
-                e_c, e_s, _ = self.domain.sample_prior_candidates(explore, rng=self.rng, tag='breed_prior')
-            cands = g_c + e_c
-            sigs = g_s + e_s
-            flags = [False] * len(g_c) + [True] * len(e_c)
-            order = self.rng.permutation(len(cands))
-            chosen = [
-                replace(cands[i], metadata=dict(cands[i].metadata, breed_is_reference=bool(flags[i])))
-                for i in order
-            ]
-            chosen_sigs = [sigs[i] for i in order]
-            ordered_flags = [bool(flags[i]) for i in order]
-            return chosen, chosen_sigs, dict(
-                reference_flags=ordered_flags,
-                guided_queries=int(guided),
-                target_fraction=float(fraction),
-                sigma=float(self.controller.config.sigma),
-                continuous_pool_free=True,
-            )
+        if self.ogas or self.breed:
+            return self._mixed_chunk(count)
         if self.hggs:
             diag_box = {}
             def _hggs_draw(n):
@@ -369,6 +374,7 @@ class ContinuousPolicy:
     def state_dict(self):
         return dict(
             mode='continuous',
+            encoded_rows=self.encoded_rows if self.ogas or self.breed else None,
             name=self.name,
             rng=self.rng.bit_generator.state,
             channel_scale=self.channel_scale,
@@ -383,6 +389,8 @@ class ContinuousPolicy:
         if state.get('name') != self.name:
             raise ValueError('Continuous generation method changed')
         self.rng.bit_generator.state = state['rng']
+        if self.ogas or self.breed:
+            self.encoded_rows = np.asarray(state['encoded_rows'])
         self.channel_scale = np.asarray(state['channel_scale'])
         self.observed = int(state['observed'])
         self.prepared_target = state['prepared_target']
@@ -395,8 +403,13 @@ class ContinuousPolicy:
 def _acquire_continuous(target, domain, store, policy, executor, directory, *,
                         sim_chunk_size=SIM_CHUNK_SIZE, oed_search_size=8500, max_attempts_mult=30):
     """Pool-free continuous synthesis + chunked parallel ODE execution with crash-resume."""
-    attempts = 0
-    needed = target - store.count
+    mixed = policy.ogas or policy.breed
+    full_mgs = isinstance(policy, FullMGSPolicy)
+    quota_controlled = mixed or full_mgs
+    attempts = policy.proposals_this_round if quota_controlled else 0
+    needed = target - (policy.observed if quota_controlled else store.count)
+    if full_mgs and store.count != policy.observed + sum(policy.accepted.values()):
+        raise ValueError('HGGS checkpoint disagrees with committed MGS rows')
     state_dir = directory / '_state'
     oed_plan_path = state_dir / 'oed_ranked.pkl'
     oed_ranked = None
@@ -466,11 +479,27 @@ def _acquire_continuous(target, domain, store, policy, executor, directory, *,
                     successful.append(result)
             log.flush()
             os.fsync(log.fileno())
+        if mixed:
+            key = 'ogas_is_reference' if policy.ogas else 'breed_is_reference'
+            guided_ok = sum(not r.candidate.metadata[key] for r in successful)
+            diagnostics.update(guided_successes=guided_ok, prior_successes=len(successful) - guided_ok,
+                               guided_failures=diagnostics['guided_queries'] - guided_ok,
+                               prior_failures=len(results) - len(successful) - diagnostics['guided_queries'] + guided_ok)
+        if full_mgs:
+            policy.record(successful)
+            diagnostics.update(accepted_by_stage=policy.accepted.copy())
         if successful:
             if policy.ogas:
                 policy.reference_flags.extend(r.candidate.metadata['ogas_is_reference'] for r in successful)
             elif policy.breed:
-                policy.reference_flags.extend(r.candidate.metadata['breed_is_reference'] for r in successful)
+                metadata = [r.candidate.metadata for r in successful]
+                # Preserve the proposal coordinate even on non-invertible CDF plateaus.
+                added = np.stack([policy._child_latents[m['generation_proposal_index']] for m in metadata])
+                policy.encoded_rows = np.concatenate((policy.encoded_rows, added))
+                policy.controller.record_children([
+                    None if m['breed_is_reference'] else policy._child_variances[m['generation_proposal_index']]
+                    for m in metadata])
+                policy.reference_flags.extend(m['breed_is_reference'] for m in metadata)
             store.append(successful)
         if policy.oed:
             tmp = oed_plan_path.with_suffix('.tmp')
@@ -499,7 +528,7 @@ class GeneratedRounds:
         self.oed_search_size = int(oed_search_size)
         self.bank_size = 512
         self.sim_chunk_size = SIM_CHUNK_SIZE
-        if method in ('breed', 'ours_compass') and generation_mode != 'continuous':
+        if method in ('breed', 'ours_compass', *HGGS_DISTANCE) and generation_mode != 'continuous':
             raise ValueError(f'{method} requires generation_mode="continuous"')
         path = directory / '_state/generation.json'
         state = json.loads(path.read_text()) if path.exists() else {}
@@ -521,12 +550,16 @@ class GeneratedRounds:
                 seen=previous.get('seen', effective_signatures(initial.params, initial.initial)),
                 next_index=previous.get('next_index', 0),
             )
-            self.policy = ContinuousPolicy(
-                method, initial, self.store.initial['data'][:len(initial.ids)],
-                child_seed(cfg.seed, 'generation_policy'), device, self.domain,
-                compass_permute_step_b=compass_permute_step_b,
-                compass_permute_step5=compass_permute_step5,
-            )
+            policy_seed = child_seed(cfg.seed, 'generation_policy')
+            if method in HGGS_DISTANCE:
+                self.policy = FullMGSPolicy(policy_seed, self.domain, name=method)
+            else:
+                self.policy = ContinuousPolicy(
+                    method, initial, self.store.initial['data'][:len(initial.ids)],
+                    policy_seed, device, self.domain,
+                    compass_permute_step_b=compass_permute_step_b,
+                    compass_permute_step5=compass_permute_step5,
+                )
         else:
             self.domain = FrozenBuddingDomain(
                 pool, child_seed(cfg.seed, 'generated_proposals'),
@@ -565,6 +598,9 @@ class GeneratedRounds:
         elif getattr(self.policy, 'breed', False):
             costs.update(
                 breed_cycles=self.policy.controller.cycles,
+                breed_parent_attempts=self.policy.controller.parent_attempts,
+                breed_oob_retries=self.policy.controller.oob_retries,
+                breed_parent_redraws=self.policy.controller.parent_fallbacks,
                 guided_successes=self.policy.reference_flags.count(False),
             )
         elif getattr(self.policy, 'compass', False):
@@ -579,7 +615,7 @@ class GeneratedRounds:
             raise ValueError('Missing committed generated rows')
         return QueriedTraining(_view(self.store, count=count), self.store.array('data')[:count])
 
-    def acquire(self, previous, target, predictor):
+    def acquire(self, previous, target, predictor, *, feedback=None):
         if self.gf and target <= self.gf.gf_end_budget:
             with resource_slot('scoring', 'HGGS GF pool selection'):
                 details = self.gf.choose(previous, target, predictor)
@@ -599,9 +635,12 @@ class GeneratedRounds:
             if self.store.count > previous and self.policy.prepared_target != target:
                 raise ValueError('Partial generated round has no matching frozen policy')
             if self.policy.prepared_target != target:
-                previous_training = self.training(previous)
                 with resource_slot('scoring', 'prepare frozen round proposals'):
-                    self.policy.refresh(previous_training.inputs, previous_training.trajectories, predictor, target)
+                    if self.generation_mode == 'continuous' and (self.policy.ogas or self.policy.breed):
+                        self.policy.refresh(_view(self.store, count=previous), None, None, target, feedback=feedback)
+                    else:
+                        previous_training = self.training(previous)
+                        self.policy.refresh(previous_training.inputs, previous_training.trajectories, predictor, target)
                 if self.generation_mode == 'continuous':
                     _commit(self.directory, self.domain, self.store, self.policy)
             with ProcessPoolExecutor(
@@ -621,23 +660,33 @@ class GeneratedRounds:
                         frozen_feedback=True,
                     )
         details = dict(feedback_rows=previous, generation_mode=self.generation_mode)
+        if feedback is not None:
+            details.update(feedback_rows=len(self.policy.controller.inputs),
+                           feedback_batches=feedback.batches, feedback_draws=feedback.draws,
+                           feedback_loss=feedback.loss_name,
+                           feedback_source='training_batch_loss')
         if 'oed_search_size' in extra_meta:
             details['available_candidates'] = extra_meta['oed_search_size']
         if self.gf:
             details['phase'] = 'mgs'
+        if isinstance(self.policy, FullMGSPolicy):
+            details.update(self.policy.summary())
         if self.policy.ogas:
             guided = np.count_nonzero(~np.asarray(self.policy.reference_flags[previous:target], dtype=bool))
             details.update(
                 guided_successes=int(guided),
                 guided_fraction=guided / (target - previous),
-                ddpm_updates=self.policy.controller.config.updates,
-                discriminator_updates=self.policy.controller.config.updates,
+                ddpm_updates=len(feedback.update_batches),
+                discriminator_updates=len(feedback.update_batches),
+                update_batches=feedback.update_batches,
             )
         elif getattr(self.policy, 'breed', False):
             guided = np.count_nonzero(~np.asarray(self.policy.reference_flags[previous:target], dtype=bool))
             details.update(
                 guided_successes=int(guided),
                 guided_fraction=guided / (target - previous),
+                feedback_source='training_batch_delta_loss',
+                feedback_unique_rows=int(np.count_nonzero(feedback.counts)),
                 sigma=float(self.policy.controller.config.sigma),
             )
         elif getattr(self.policy, 'compass', False):

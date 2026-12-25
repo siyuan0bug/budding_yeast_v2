@@ -1,8 +1,40 @@
 {
   "schema_version": 1,
   "track": "sampling",
-  "updated_at": "2026-12-10T16:25:00+08:00",
-  "last_updated_by": "Antigravity",
+  "baseline_review_2026_12_25": {
+    "design": "../BASELINE_DESIGN_2026-12-25.md",
+    "roster": "../BASELINES.md",
+    "baseline_count": 10,
+    "domain_audit": "../SAMPLING_DOMAIN_AUDIT_2026-12-25.md",
+    "domain_decision": "Keep Mutation and LHS-Matched-141 unchanged. No new Matched-51, IID or Sobol pool in the minimal comparison.",
+    "hggs_preferred": "hggs_full_z",
+    "hggs_budget": {"coarse": 10000, "gf_boundary": 2000, "gf_residual_rounds": 5, "gf_per_round": 600, "main_initial": 5000, "mgs_rounds": 10, "mgs_a": 1500, "mgs_d": 1000, "final": 30000, "unique_labels": 35000, "auxiliary_updates": 14100, "main_updates": 47000},
+    "continual_test_scope": "source",
+    "status": "hggs_full_z and hggs_full implemented and checked without training, ntk_minvar_ll trace kernel checked against author MinVar on CPU, trace kernel full GPU selection passed, continuous Breed and OGAS feedback checked without live simulation",
+    "training_started": false,
+    "reevaluation": {
+      "scope": "Existing Mutation Random and historical COMPASS, 3 seeds each, plus two separate 10k Power loss probes at seed 123. CPU only, same-source test and real_mutants.",
+      "summary": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/reeval_30k_mutation_7cdcc17_20261225/README.md",
+      "status": "8 existing checkpoints rescored, 30 LHS tasks checked by dry-run only",
+      "hggs_decision": "Keep hggs_full_z as implemented, including mixed-marginal mapping after physical interpolation. Disclose discrete projection bias.",
+      "new_training": false
+    },
+    "delivery_2026_12_26": {
+      "plan": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100_lhs10/plan.json",
+      "status": "30 dry-run tasks matched plan, 150 targeted CPU tests passed, no training or ODE calls in this audit",
+      "queue_limits": {"jobs": 12, "per_gpu": 3, "ntk_per_gpu": 1, "ode_jobs": 5, "stagger_seconds": 25, "launch_ram_gib": 100, "runtime_ram_floor_gib": 100, "disk_free_gib": 20, "max_load_per_cpu": 3.5, "io_slots": 2, "scoring_slots": 3, "threads": 2},
+      "audit": "../BASELINE_AUDIT_2026-12-26.md",
+      "review_before_freeze": ["Live generation, resource use and checkpoint recovery under actual training"],
+      "acceptance": "Formal LHS batch checks source and configuration, effective unique inputs, shard membership, successful quotas, ODE logs and committed blocks. Synthetic ledgers only.",
+      "feedback": "Both callbacks follow the current criterion.per_sample (rel_l2_safe by default). OGAS training_batch_loss, Melissa be91967 unit-box additive DDPM, 100 distributed updates per round. Breed training_batch_delta_loss uses the OGAS Melissa mutation settings, distinct from the SC24 heat example at 32188219. Breed uses cumulative per-row means and a 450-ID recency window in the 30k queue.",
+      "generation": "LHS-Matched initialization and coordinate mapping, 25k method-specific proposals without Latin stratification. HGGS retains 5k from its 10k GF pool.",
+      "backfill": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/metric_writeback_20261226/manifest.json",
+      "metrics": "8 original runs, mutation_test and real_mutants only. 41008 sample records verified, legacy cross-pool fields preserved."
+    },
+    "pending": ["live generation and training validation", "HGGS end-to-end training and live ODE validation"]
+  },
+  "updated_at": "2026-12-26T04:07:59+08:00",
+  "last_updated_by": "Codex",
   "canonical_journal": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/journal.md",
   "common_30k_batch": {"result_layout": 2, "status": "mutation_12_baselines_and_compass_clean8500_final_champion_completed", "pools": ["mutation", "lhs"], "seeds": [42, 123, 1024], "tasks": 108, "formal_runs_started": 72, "preflight": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/preflight_summary.json", "plan": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/plan.json"},
   "latest_completed": "R39 Budding 6-run FNO Level/Amp/Shape Decomposition, Family-Grouped OOF Moment Calibration & Event Boundary Audit (CPU-only, 0 GPU, 1051s) -> GO_EVENT_BOUNDARY_DIAGNOSTIC (Gate 1 FAIL 0/6: Fixed G=-28.4..-36.9%, Cond G=-44.0..-56.5% [I=-14.5..-19.6pp, 17.5% neg values] despite Oracle +12.6..+15.2% headroom & 70-77% Level+Amp share in nMSE; Gate 3 PASS 6/6: non-boundary division count error 7.11-12.23% >=5% with only -3.2..+4.4% <20% rel reduction by Cond and strong 1-NN input support). Full report in R39_report.md.",

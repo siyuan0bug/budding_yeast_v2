@@ -109,6 +109,7 @@ METHODS = {m.name: m for m in [
     Method('random'), Method('topk', ensemble=True), Method('power', ensemble=True),
     Method('max_dist_pred'), Method('coreset_ll'), Method('lcmd_ll'), Method('lcmd_pred'),
     Method('bait_ll'), Method('bait_pred'), Method('vessal_penultimate'),
+    Method('ntk_minvar_ll', implementation='ntk_minvar:select'),
     Method('lev_ll'), Method('lev_input', mode='one_shot'), Method('residual_topk', track='B'),
     Method('true_pattern_random', track='B'),
     *[Method(name, family='ours', ensemble=True) for name in

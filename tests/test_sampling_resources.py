@@ -120,7 +120,9 @@ def test_batch_global_cap_overrides_per_gpu_concurrency(tmp_path,monkeypatch):
     from types import SimpleNamespace
     from budding_yeast_v2.utils.sampling.benchmark import cli
     root=tmp_path/'protocol';root.mkdir()
-    (root/'protocol.json').write_text(json.dumps({'protocol_id':'example'}))
+    from dataclasses import asdict
+    from budding_yeast_v2.utils.sampling.benchmark.protocol import BenchmarkConfig
+    (root/'protocol.json').write_text(json.dumps({'config': asdict(BenchmarkConfig(seed=42))}))
     monkeypatch.setenv('SAMPLING_MAX_TOTAL_JOBS','2')
     monkeypatch.setenv('SAMPLING_RESOURCE_DIR',str(tmp_path/'locks'))
     args=SimpleNamespace(methods=['random','topk','lcmd_ll','bait_ll'],pools=['mutation','lhs'],
@@ -149,7 +151,7 @@ def test_batch_global_cap_overrides_per_gpu_concurrency(tmp_path,monkeypatch):
          patch.object(cli,'wait_for_resources'), patch.object(resources,'wait_for_resources'), \
          patch.object(cli.subprocess,'Popen',side_effect=child):
         cli._batch(args)
-    tasks=json.loads((args.output/'example/batch/tasks.json').read_text())
+    tasks=json.loads((args.output/'batches/seed_42/tasks.json').read_text())
     assert len(tasks)==8 and peak==2
 
 
@@ -183,7 +185,9 @@ def test_ordinary_failed_job_obeys_continue_policy(tmp_path,monkeypatch,continue
     from types import SimpleNamespace
     from budding_yeast_v2.utils.sampling.benchmark import cli
     root=tmp_path/'protocol';root.mkdir()
-    (root/'protocol.json').write_text(json.dumps({'protocol_id':'example'}))
+    from dataclasses import asdict
+    from budding_yeast_v2.utils.sampling.benchmark.protocol import BenchmarkConfig
+    (root/'protocol.json').write_text(json.dumps({'config': asdict(BenchmarkConfig(seed=42))}))
     monkeypatch.setenv('CONTINUE_ON_ERROR',continue_on_error)
     monkeypatch.setenv('SAMPLING_RESOURCE_DIR',str(tmp_path/'locks'))
     args=SimpleNamespace(methods=['random','topk'],pools=['mutation'],gpus=['0'],jobs_per_gpu=1,
@@ -197,7 +201,7 @@ def test_ordinary_failed_job_obeys_continue_policy(tmp_path,monkeypatch,continue
          patch.object(cli.subprocess,'Popen',side_effect=child):
         with pytest.raises(SystemExit) as error:cli._batch(args)
     assert error.value.code==1
-    tasks=json.loads((args.output/'example/batch/tasks.json').read_text())
+    tasks=json.loads((args.output/'batches/seed_42/tasks.json').read_text())
     assert len(tasks)==expected and tasks[0]['exit_code']==1
 
 

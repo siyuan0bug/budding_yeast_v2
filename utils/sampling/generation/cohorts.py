@@ -28,7 +28,9 @@ def verify_frozen_rules(source,kind,lhs_config,*,diagnostic_only=False):
 
 
 class FrozenCohorts:
-    def __init__(self,root,pool,config,*,diagnostic_only=False,lhs_config=None,verify_generation=True):
+    def __init__(self,root,pool,config,*,diagnostic_only=False,lhs_config=None,verify_generation=True,test_scope='both'):
+        if test_scope not in ('source', 'both'):
+            raise ValueError('Invalid test scope')
         root=Path(root);self.protocol=json.loads((root/'protocol.json').read_text());self.pool=pool
         for name,digest in self.protocol['artifacts'].items():
             if file_sha256(root/name)!=digest:raise ValueError('Shared protocol artifact changed')
@@ -41,8 +43,9 @@ class FrozenCohorts:
             with np.load(root/f'{name}_split.npz') as z:split={k:z[k] for k in z.files}
             held=np.r_[split['validation'],split['test']]
             self.forbidden.update(effective_signatures(inputs['params'][held],inputs['y_init'][held]))
-            roles=['test']
+            roles=['test'] if name==pool or test_scope=='both' else []
             if name==pool or config.validation_scope=='both':roles.insert(0,'validation')
+            if not roles:continue
             values=source.read(np.concatenate([split[r] for r in roles]))['data'];offset=0
             for role in roles:
                 ids=split[role];truth=values[offset:offset+len(ids)];offset+=len(ids)

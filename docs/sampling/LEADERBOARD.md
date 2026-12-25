@@ -1,6 +1,15 @@
 # 基准榜单与实验结果入口
 
-## 1. 当前正式结果位置
+## 1. 结果与批次入口
+
+2026-12-26 的[十项基线计划](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100_lhs10/plan.json)已预览，尚无新 LHS 训练成绩。下方历史榜保留原值。已有 30k 主模型在原目录补入的新指标如下，NRMSE 报三种子均值和样本标准差。
+
+| 历史方法 | Real NRMSE | Mutation Test NRMSE | Real NMAE | Real 最差 10% NRMSE 均值 |
+|---|---:|---:|---:|---:|
+| Random-Mutation | 0.2685 ± 0.0334 | 0.3599 ± 0.0059 | 0.0619 | 0.6523 |
+| COMPASS-Clean | 0.2469 ± 0.0101 | 0.3539 ± 0.0024 | 0.0567 | 0.6138 |
+
+[逐种子重评](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/reeval_30k_mutation_7cdcc17_20261225/performance.csv) · [写回记录](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/metric_writeback_20261226/manifest.json) · [字段与备份](GUIDE.md)。另两组历史 Power 损失对照仅为 10k 单种子诊断，独立报告。
 
 - **主协议结果根**：`/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/`
 - **批次日志与状态**：`/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/`

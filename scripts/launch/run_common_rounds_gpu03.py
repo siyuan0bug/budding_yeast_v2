@@ -1,9 +1,11 @@
 """Prepare, preview, run or verify the 5k to 30k common-round benchmark."""
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -13,45 +15,82 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 from budding_yeast_v2.scripts.launch.common_rounds_30k import (
     BATCH as QUEUE_DIR, COMMON_FILES, CONFIG, RUN_ROOT as OUTPUT,
-    SCHEDULE, SEEDS, SHARED as PROTOCOL_ROOT, expected_files, prepare, verify_result,
+    SCHEDULE, SEEDS, LHS_SPEC, SHARED as PROTOCOL_ROOT, expected_files, prepare, verify_result,
 )
 from budding_yeast_v2.data.dataset_archive import atomic_json
-from budding_yeast_v2.utils.sampling.layout import DATA, profile
+from budding_yeast_v2.utils.experiments.memory_guard import BatchMemoryGuard
+from budding_yeast_v2.utils.experiments.resources import memory_status
+from budding_yeast_v2.utils.sampling.layout import profile
+from budding_yeast_v2.scripts.launch.round_evidence import POOL_METHODS, GENERATED_METHODS, check_identity
 
 PYTHON = '/home/users/zsy/.conda/envs/neuralop/bin/python'
 PROFILE = profile(CONFIG)
-LHS_SPEC = DATA / 'offline_pools/lhs_matched_100000_seed42/lhs_specification.json'
 GPUS = (0, 1, 2, 3)
-GPU_CAPACITY = {0: 3, 1: 3, 2: 3, 3: 3}
+GPU_CAPACITY = {gpu: 3 for gpu in GPUS}
 MAX_TOTAL_JOBS = sum(GPU_CAPACITY.values())
 MAX_ODE_GEN_JOBS = 5
-MAX_PEAKS_JOBS = 2
+NTK_FREE_GPU_MIB = 24576  # Full trace-kernel selection reserved ~18 GiB in the standalone probe.
 STAGGER_SECONDS = 25.0
-MIN_FREE_RAM_GIB = 150.0
+MIN_DISK_GIB = 20
+MAX_LOAD_PER_CPU = 3.5
+MIN_FREE_RAM_GIB = 100
 MIN_FREE_GPU_MIB = 10000
 
-POOLS = ('mutation',)
+POOLS = ('lhs',)
+METHODS = tuple(('continual', method) for method in POOL_METHODS + GENERATED_METHODS)
+ODE_METHODS = frozenset(GENERATED_METHODS)
 
-# Curated top-venue strict 30k-ODE zero-unseen-label benchmark (12 baselines):
-# Track 1 (8 pool-based methods on seed-ordered 10 x 8,500 disjoint cached shards, 0 GB extra disk)
-# Track 2 (4 pool-free continuous query-synthesis methods with live on-demand ODEs)
-METHODS = tuple(('continual', method) for method in (
-    'random', 'power', 'lcmd_ll', 'vessal_penultimate', 'physics_pre_power',
-    'low_rank', 'clustering_sensitivity', 'lev_ll',
-    'ogas_round', 'breed', 'hggs_gf_mgs', 'oed_temporal'))
-ODE_METHODS = {'hggs_gf_mgs', 'ogas_round', 'oed_temporal', 'breed'}
+
+def eligible_gpus(method, gpus, running, free_vram):
+    choices = []
+    ntk = 'ntk_minvar_ll'
+    needed = NTK_FREE_GPU_MIB if method == ntk else MIN_FREE_GPU_MIB
+    for gpu in gpus:
+        active = [r['task']['method'] for r in running if r['gpu'] == gpu]
+        if len(active) >= GPU_CAPACITY[gpu] or free_vram.get(gpu, 0) < needed:
+            continue
+        if ntk in active or (method == ntk and active):
+            continue
+        choices.append((len(active), -free_vram[gpu], gpu))
+    return [gpu for _, _, gpu in sorted(choices)]
+
+
+def choose_job(pending, gpus, running, free_vram):
+    if len(running) >= MAX_TOTAL_JOBS:
+        return None
+    ode_running = sum(r['task']['method'] in ODE_METHODS for r in running)
+    for task in pending:
+        if task['method'] in ODE_METHODS and ode_running >= MAX_ODE_GEN_JOBS:
+            continue
+        available = eligible_gpus(task['method'], gpus, running, free_vram)
+        if available:
+            return task, available[0]
+    return None
 
 
 def now_iso():
     return datetime.now(timezone.utc).astimezone().strftime('%Y-%m-%d %H:%M:%S')
 
 
-def free_ram_gib():
-    with open('/proc/meminfo') as f:
-        for line in f:
-            if line.startswith('MemAvailable:'):
-                return int(line.split()[1]) / (1024.0 * 1024.0)
-    return 0.0
+def host_blockers():
+    limits = dict(ram=MIN_FREE_RAM_GIB, disk=MIN_DISK_GIB)
+    readings = dict(ram=memory_status()[1] / 2**30, disk=shutil.disk_usage(QUEUE_DIR).free / 2**30)
+    reasons = [f'{k}={v:.1f}GiB' for k, v in readings.items() if v < limits[k]]
+    load = os.getloadavg()[0] / len(os.sched_getaffinity(0))
+    if load > MAX_LOAD_PER_CPU:
+        reasons.append(f'load/cpu={load:.2f}')
+    return reasons
+
+
+def admission(pending, gpus, running):
+    try:
+        reasons = host_blockers()
+        if reasons:
+            return None, ', '.join(reasons)
+        job = choose_job(pending, gpus, running, gpu_free_mib())
+        return job, '' if job else 'GPU memory, occupied card or ODE limit'
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        return None, f'resource probe unavailable: {error}'
 
 
 def gpu_free_mib():
@@ -76,6 +115,8 @@ def is_completed(pool, seed, kind, method):
     if (d / 'completion.json').exists() or (d / '_state/completion.json').exists():
         verify_result(d, method)
         return True
+    if (d/'config.json').exists() or (d/'_state').exists():
+        check_identity(d, method, PROTOCOL_ROOT/f'seed_{seed}', SCHEDULE, LHS_SPEC)
     return False
 
 
@@ -100,12 +141,16 @@ def make_env(gpu=None):
         'MKL_NUM_THREADS': '2',
         'OPENBLAS_NUM_THREADS': '2',
         'NUMEXPR_NUM_THREADS': '2',
+        'SAMPLING_PLOT_WORKERS': '2',
+        'SAMPLING_ORACLE_CACHE_CHUNKS': '2',
         'SAMPLING_IO_GUARD_POLICY': 'disk_correlated',
+        'SAMPLING_MAX_IO_PSI': '5',
+        'SAMPLING_MAX_MEMORY_PSI': '1',
         'SAMPLING_MEMORY_PRESSURE_POLICY': 'available',
         'SAMPLING_IO_ADMISSION': 'strict',
-        'SAMPLING_MAX_LOAD_PER_CPU': '3.5',
+        'SAMPLING_MAX_LOAD_PER_CPU': str(MAX_LOAD_PER_CPU),
         'SAMPLING_IO_CONCURRENCY': '2',
-        'SAMPLING_MIN_AVAILABLE_GIB': '120',
+        'SAMPLING_MIN_AVAILABLE_GIB': str(MIN_FREE_RAM_GIB),
         'SAMPLING_MAX_TOTAL_JOBS': str(MAX_TOTAL_JOBS),
         'SAMPLING_SCORING_CONCURRENCY': '3',
         'WANDB_MODE': 'offline',
@@ -141,12 +186,21 @@ def main():
     action = parser.add_mutually_exclusive_group(required=True)
     for name in ('prepare','dry-run','run','verify'):
         action.add_argument('--'+name, action='store_true')
-    parser.add_argument('--pools', nargs='+', choices=('mutation', 'lhs'), default=list(POOLS))
+    parser.add_argument('--pools', nargs=1, choices=POOLS, default=list(POOLS))
+    parser.add_argument('--gpus', type=int, nargs='+', choices=GPUS,
+                        help='Authorized physical GPU indices for this batch')
     args = parser.parse_args()
     pools = tuple(args.pools)
+    gpus = tuple(dict.fromkeys(args.gpus or GPUS))
     taskspec = [(p,s,k,m) for p in pools for s in SEEDS for k,m in METHODS]
+    if args.prepare or args.run:
+        QUEUE_DIR.mkdir(parents=True, exist_ok=True)
+        lock = (QUEUE_DIR/'.queue.lock').open('a')
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     if args.prepare:
         prepare(SEEDS, LHS_SPEC)
+    if not (QUEUE_DIR/'schedule.json').is_file():
+        parser.error('Missing LHS batch schedule. Run --prepare first.')
     if json.loads((QUEUE_DIR/'schedule.json').read_text()) != SCHEDULE:
         raise ValueError('Schedule mismatch')
     from budding_yeast_v2.utils.sampling.continual.runner import CONTINUAL_METHODS
@@ -155,11 +209,14 @@ def main():
         protocol = json.loads((PROTOCOL_ROOT/f'seed_{seed}'/'protocol.json').read_text())
         cfg = protocol['config']
         if (cfg['budgets'] != [5000,30000] or cfg['seed'] != seed or cfg['batch_size'] != 128
-                or cfg['loss'] != 'rel_l2_safe' or method not in CONTINUAL_METHODS):
+                or cfg['loss'] != CONFIG.loss or method not in CONTINUAL_METHODS):
             raise ValueError('Protocol or selector mismatch')
         directory = task_output_dir(pool, seed, kind, method)
         command = build_command(pool, seed, kind, method, GPUS[0])
-        manifest.append(dict(pool=pool,seed=seed,method=method,output=str(directory),command=command))
+        manifest.append(dict(pool=pool, seed=seed, method=method, output=str(directory), command=command,
+                             acquisition='pool' if method in POOL_METHODS else 'generated',
+                             unique_labels=35000 if method == 'hggs_full_z' else 30000,
+                             main_updates=47000, protocol=protocol['fingerprint']))
         if args.dry_run:
             print(json.dumps(manifest[-1]))
         if args.verify:
@@ -172,8 +229,18 @@ def main():
                     expected_real_plots_per_task=126, tasks=manifest))
     if not args.run:
         return
-    lock = (QUEUE_DIR/'.queue.lock').open('a')
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if json.loads((QUEUE_DIR/'plan.json').read_text())['tasks'] != manifest:
+        raise ValueError('Batch plan changed. Check shared inputs and repeat --prepare.')
+    # The watchdog runs in the parent, outside the worker environment.
+    env = make_env()
+    for key in ('SAMPLING_IO_GUARD_POLICY', 'SAMPLING_MEMORY_PRESSURE_POLICY',
+                'SAMPLING_MAX_IO_PSI', 'SAMPLING_MAX_MEMORY_PSI'):
+        os.environ[key] = env[key]
+    with BatchMemoryGuard(QUEUE_DIR/'resources.jsonl', minimum_available_gib=MIN_FREE_RAM_GIB) as guard:
+        run_queue(pools, gpus, guard, lock)
+
+
+def run_queue(pools, gpus, guard, lock):
     log_dir = QUEUE_DIR / 'logs'
     log_dir.mkdir(exist_ok=True)
     qlog = (QUEUE_DIR / 'queue.log').open('a', buffering=1)
@@ -217,12 +284,11 @@ def main():
     signal.signal(signal.SIGTERM, handle_signal)
     signal.signal(signal.SIGINT, handle_signal)
 
-    env = make_env()
-    last_launch = 0.0
-    log(f'Queue initialized: {len(tasks)} total, {sum(t["status"]=="pending" for t in tasks)} pending, GPUs={GPUS}, jobs/gpu={GPU_CAPACITY}')
+    last_launch = last_wait = float("-inf")
+    log(f'Queue initialized: {len(tasks)} total, {sum(t["status"]=="pending" for t in tasks)} pending, GPUs={gpus}')
     write_status(tasks, running)
 
-    while not stop_requested['flag']:
+    while not stop_requested['flag'] and not guard.aborted:
         # 1. Reap finished jobs
         still_running = []
         changed = False
@@ -231,12 +297,13 @@ def main():
             if rc is None:
                 still_running.append(r)
             else:
+                r['tracking'].close()
                 r['log_fh'].close()
                 t = r['task']
                 if rc == 0:
                     try:
                         verify_result(task_output_dir(t['pool'], t['seed'], t['kind'], t['method']), t['method'])
-                    except (ValueError, KeyError, OSError) as error:
+                    except (ValueError, KeyError, OSError, TypeError, IndexError, EOFError) as error:
                         log(f"Output check failed for {t['id']}: {error}")
                         rc = 1
                 t['exit_code'] = rc
@@ -253,66 +320,61 @@ def main():
 
         # 2. Try to launch at most ONE new job per loop iteration (enforcing stagger)
         if pending and len(running) < MAX_TOTAL_JOBS and (time.monotonic() - last_launch) >= STAGGER_SECONDS:
-            ram_ok = free_ram_gib() >= MIN_FREE_RAM_GIB
-            if ram_ok:
-                gpu_counts = {g: sum(1 for r in running if r['gpu'] == g) for g in GPUS}
-                ode_running = sum(1 for r in running if r['task']['method'] in ODE_METHODS)
-                peaks_running = sum(1 for r in running if r['task']['method'] == 'peaks_regression')
-                free_vram = gpu_free_mib()
-                avail_gpus = [
-                    g for g in GPUS
-                    if gpu_counts[g] < GPU_CAPACITY[g] and free_vram.get(g, 0) >= MIN_FREE_GPU_MIB
-                ]
-                # Prefer least-loaded GPU first
-                avail_gpus.sort(key=lambda g: (gpu_counts[g], -free_vram.get(g, 0)))
-                if avail_gpus:
-                    chosen_task = None
-                    for t in pending:
-                        if t['method'] in ODE_METHODS and ode_running >= MAX_ODE_GEN_JOBS:
-                            continue
-                        if t['method'] == 'peaks_regression' and peaks_running >= MAX_PEAKS_JOBS:
-                            continue
-                        chosen_task = t
-                        break
-                    if chosen_task is not None:
-                        gpu = avail_gpus[0]
-                        cmd = build_command(
-                            chosen_task['pool'], chosen_task['seed'], chosen_task['kind'], chosen_task['method'], gpu
-                        )
-                        lf = (log_dir / f'{chosen_task["id"]}.log').open('a', buffering=1)
-                        job_env = make_env(gpu=gpu)
-                        proc = subprocess.Popen(cmd, cwd=str(REPO), env=job_env, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
-                        chosen_task['status'] = 'running'
-                        chosen_task['gpu'] = gpu
-                        chosen_task['started'] = now_iso()
-                        running.append({
-                            'task': chosen_task,
-                            'gpu': gpu,
-                            'proc': proc,
-                            'log_fh': lf,
-                            'started': chosen_task['started'],
-                            't0': time.monotonic(),
-                        })
-                        last_launch = time.monotonic()
-                        log(f'START  {chosen_task["id"]} on GPU {gpu} pid={proc.pid} (free_vram={free_vram.get(gpu,0)}MiB, free_ram={free_ram_gib():.0f}GiB)')
-                        changed = True
+            job, reason = admission(pending, gpus, running)
+            if job is None:
+                if time.monotonic() - last_wait >= 60:
+                    log(f'WAIT {reason}')
+                    last_wait = time.monotonic()
+            elif not stop_requested['flag'] and not guard.aborted:
+                chosen_task, gpu = job
+                cmd = build_command(
+                    chosen_task['pool'], chosen_task['seed'], chosen_task['kind'], chosen_task['method'], gpu
+                )
+                if shutil.which('ionice'):
+                    cmd = ['ionice', '-c', '2', '-n', '7', *cmd]
+                if shutil.which('nice'):
+                    cmd = ['nice', '-n', '10', *cmd]
+                lf = (log_dir / f'{chosen_task["id"]}.log').open('a', buffering=1)
+                job_env = make_env(gpu=gpu)
+                proc = subprocess.Popen(cmd, cwd=str(REPO), env=job_env, stdout=lf, stderr=subprocess.STDOUT,
+                                        start_new_session=True, pass_fds=(lock.fileno(),))
+                tracking = ExitStack()
+                tracking.enter_context(guard.track(proc))
+                chosen_task['status'] = 'running'
+                chosen_task['gpu'] = gpu
+                chosen_task['started'] = now_iso()
+                running.append({
+                    'task': chosen_task,
+                    'gpu': gpu,
+                    'proc': proc,
+                    'tracking': tracking,
+                    'log_fh': lf,
+                    'started': chosen_task['started'],
+                    't0': time.monotonic(),
+                })
+                last_launch = time.monotonic()
+                log(f'START  {chosen_task["id"]} on GPU {gpu} pid={proc.pid}')
+                changed = True
 
         if changed:
             write_status(tasks, running)
         time.sleep(5.0)
 
+    if guard.aborted:
+        log(f'STOP {guard.reason}')
     for r in running:
         try:
             r['proc'].wait(timeout=10)
         except subprocess.TimeoutExpired:
             os.killpg(r['proc'].pid, signal.SIGKILL)
             r['proc'].wait()
+        r['tracking'].close()
         r['log_fh'].close()
         r['task'].update(status='interrupted', finished=now_iso(), exit_code=r['proc'].returncode)
     write_status(tasks, [])
     log('Queue finished.')
     qlog.close()
-    if stop_requested['flag'] or any(t['status'] == 'failed' for t in tasks):
+    if guard.aborted or stop_requested['flag'] or any(t['status'] == 'failed' for t in tasks):
         raise SystemExit(1)
 
 

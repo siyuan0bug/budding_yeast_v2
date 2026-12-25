@@ -44,14 +44,22 @@ from ..query import LabelOracle
 from ..registry import METHODS, Method, method_spec
 from .artifacts import publish_file, write_acquisitions
 from .hggs import RoundGF
+from .hggs_full import prepare_gf
+from ..baseline.hggs_full import HGGS_DISTANCE, gf_plan
 from .selectors import RoundSelector, FIXED_UNIVERSE, WEIGHTED, training_rows
 from .generation import GeneratedRounds, GENERATORS
+from .ogas_feedback import BreedFeedback, FeedbackDataset, OnlineOGASFeedback
 
 
 CONTINUAL_METHODS = tuple(
     name for name, spec in METHODS.items()
     if spec.status == 'implemented' and spec.mode == 'incremental'
 ) + tuple(sorted(FIXED_UNIVERSE | GENERATORS | {'peaks_regression', 'eracs_regression'}))
+
+
+def continual_sources():
+    from budding_yeast_v2.data.systems.budding.offline_pool import source_hashes
+    return source_inventory() | source_hashes()
 
 
 @dataclass(frozen=True)
@@ -66,6 +74,7 @@ class ContinualConfig:
     lr_schedule: str = 'wsd'  # 'wsd' (120 stable + 80 cosine decay) or 'cosine'.
     ensemble_members: int | None = None  # Default None -> cfg.ensemble_members (= 2) for ensemble methods, else 1.
     workers: int = 2
+    test_scope: str = 'source'
     retrain_final: bool = False  # Optional cold-start 200-epoch retrain on final 10k cohort.
     candidate_window: str = 'persistent'  # 'persistent' (full 85k) or 'disjoint_shard' (10 x 8.5k per seed random_order).
     generation_mode: str = 'projected'  # 'projected' (legacy legal bank) or 'continuous' (pool-free Track 2 synthesis).
@@ -73,6 +82,8 @@ class ContinualConfig:
     compass_permute_step5: bool = False  # R35 ablation: within-(order,context) permutation of Step 5 g_epi_norm.
 
     def validate(self):
+        if self.test_scope not in ('source', 'both'):
+            raise ValueError('test_scope must be source or both')
         if self.workers < 1:
             raise ValueError('ODE workers must be positive')
         if self.epochs is not None and self.epochs < 2:
@@ -157,7 +168,7 @@ class _ContinualMemberTracker(Callback):
             atomic_checkpoint(trainer, self.last_path, weights_only=True)
 
 
-def _prepare_frozen_datamodule(dataset_path, cfg, validation, reference, reference_ids, training, fixed_draws):
+def _prepare_frozen_datamodule(dataset_path, cfg, validation, reference, reference_ids, training, fixed_draws, *, feedback_rows=False):
     dm = YeastDataModule(
         dataset_path=str(dataset_path),
         batch_size_synth=cfg.batch_size,
@@ -184,7 +195,7 @@ def _prepare_frozen_datamodule(dataset_path, cfg, validation, reference, referen
         ),
     )
     dm.set_validation_data(validation, metric=cfg.validation_metric)
-    dataset = GrowingDataset(norm, draws=fixed_draws)
+    dataset = (FeedbackDataset if feedback_rows else GrowingDataset)(norm, draws=fixed_draws)
     dataset.refresh(training)
     dm.train_dataset_synth = dataset
     dm.num_workers = 0
@@ -209,6 +220,7 @@ def _advance_member(
     monitoring,
     wandb_run,
     plot_context,
+    feedback=None,
 ):
     member_dir = Path(member_dir)
     member_dir.mkdir(parents=True, exist_ok=True)
@@ -222,6 +234,8 @@ def _advance_member(
     completed_epoch = int(state.get('completed_epoch', 0))
 
     if completed_epoch >= stage_end and last_path.exists() and best_path.exists():
+        if feedback is not None:
+            feedback.restore(state['feedback_sha256'])
         history = read_history(member_dir / 'history.csv')
         return dict(
             completed_epoch=completed_epoch,
@@ -272,6 +286,8 @@ def _advance_member(
     )
     tracker.final_start = stable_epochs
     callbacks = ([test_monitor] if test_monitor is not None else []) + [recorder, tracker]
+    if feedback is not None:
+        callbacks.append(feedback)
     accelerator = 'gpu' if str(device).startswith('cuda') else 'cpu'
     device_index = int(str(device).split(':')[1]) if ':' in str(device) else 0
     trainer = make_trainer(
@@ -321,6 +337,8 @@ def _advance_member(
         final_best_epoch=tracker.final_epoch,
         final_best_score=tracker.final_score if tracker.final_epoch is not None else None,
     )
+    if feedback is not None:
+        updated['feedback_sha256'] = feedback.save()
     atomic_json(meta_path, updated)
     previous_resume.unlink(missing_ok=True)
     return dict(updated, history=history)
@@ -342,12 +360,14 @@ def run_continual(
     if method not in CONTINUAL_METHODS:
         raise ValueError(f'Unsupported continual method {method!r}; choose from {CONTINUAL_METHODS}')
     generating = method in GENERATORS
-    spec = Method(method, track='B' if (method == 'hggs_gf_mgs' and continual_config and continual_config.get('generation_mode', 'projected') != 'continuous') else ('B' if (method == 'hggs_gf_mgs' and not continual_config) else 'C')) if generating else method_spec(method)
+    continual = ContinualConfig(**(continual_config or {})).validate()
+    full_hggs = method in HGGS_DISTANCE
+    if full_hggs and (pool != 'lhs' or continual.generation_mode != 'continuous' or lhs_config is None):
+        raise ValueError(f'{method} requires continuous generation with the frozen LHS specification')
+    labelled_gf = full_hggs or (method == 'hggs_gf_mgs' and continual.generation_mode != 'continuous')
+    spec = Method(method, track='B' if labelled_gf else 'C') if generating else method_spec(method)
     if spec.mutation_only and pool != 'mutation':
         raise ValueError(f'{method} requires mutation pool metadata; not supported on {pool}')
-    continual = ContinualConfig(**(continual_config or {})).validate()
-    if generating and method == 'hggs_gf_mgs':
-        spec = Method(method, track='C' if continual.generation_mode == 'continuous' else 'B')
     if method in FIXED_UNIVERSE and continual.candidate_window == 'persistent' and continual.candidate_pool_size is not None:
         raise ValueError('This selector requires its fixed training-side universe')
     root = Path(protocol).resolve()
@@ -436,7 +456,7 @@ def run_continual(
         ),
         normalization='initial_train_frozen',
         training_exposure=training_exposure,
-        sources=source_inventory(),
+        sources=continual_sources(),
         diagnostic_only=diagnostic_only,
         lhs_config_sha256=None if lhs_config is None else file_sha256(lhs_config),
     )
@@ -476,7 +496,8 @@ def run_continual(
         atomic_json(config_path, settings)
         with resource_slot('data', 'continual AL frozen cohorts'):
             cohorts = FrozenCohorts(
-                root, pool, cfg, diagnostic_only=diagnostic_only, lhs_config=lhs_config, verify_generation=generating
+                root, pool, cfg, diagnostic_only=diagnostic_only, lhs_config=lhs_config, verify_generation=generating,
+                test_scope=continual.test_scope,
             )
             with np.load(root / f'{pool}_inputs.npz', allow_pickle=False) as z:
                 inputs = {k: z[k] for k in z.files}
@@ -506,14 +527,20 @@ def run_continual(
 
         initial_truth = oracle.reveal(reference_ids)['data']
         reference = NormalizationStats.fit(cohorts.initial_inputs.params, initial_truth)
+        full_gf = None
+        if full_hggs:
+            full_gf = prepare_gf(directory, cfg, cohorts, inputs, oracle, reference,
+                                 device, stage_epochs[0], stage_draws[0] if steps_per_epoch else None,
+                                 distance_mode=HGGS_DISTANCE[method])
         stream = state_dir / 'main'
         stream.mkdir(exist_ok=True)
         init_snapshot = data_dir / 'initial_dataset.json'
         if not init_snapshot.exists():
             cohorts.source.snapshot(
                 init_snapshot,
-                reference_ids,
-                provenance=dict(role='continual_initial_normalization_fit', source_trajectories_copied=False),
+                cohorts.initial_rows if full_hggs else reference_ids,
+                provenance=dict(role='hggs_retained_gf' if full_hggs else 'continual_initial_normalization_fit',
+                                source_trajectories_copied=False),
             )
 
         surrogate_gf = (method == 'hggs_gf_mgs' and continual.generation_mode == 'continuous')
@@ -571,10 +598,21 @@ def run_continual(
                 rows, weights = (training_rows(selected, factors) if method in WEIGHTED and stage_idx else (selected, None))
                 stage_training = (generator.training(budget) if generating else
                     QueriedTraining(input_view(inputs, rows, metadata), oracle.reveal(rows)['data']))
+                feedback = None
+                if method in ('ogas_round', 'breed') and continual.generation_mode == 'continuous' and stage_idx < acq_rounds:
+                    callback = BreedFeedback if method == 'breed' else OnlineOGASFeedback
+                    stem = 'breed' if method == 'breed' else 'ogas'
+                    feedback = callback(
+                        generator.policy.controller, stream / f'{stem}_feedback_{stage_end}.npz',
+                        budget, stage_budgets[stage_idx + 1],
+                        stage_steps_per_epoch[stage_idx] * stage_epochs[stage_idx],
+                        stage_draws[stage_idx] * stage_epochs[stage_idx], loss_name=cfg.loss)
+                    if method == 'ogas_round':
+                        feedback.bind(generator.policy, stage_training.inputs)
                 stage_data = stage_training.trajectories
                 dm, norm = _prepare_frozen_datamodule(
                     init_snapshot, cfg, cohorts.validation, reference, reference_ids, stage_training,
-                    stage_draws[stage_idx],
+                    stage_draws[stage_idx], feedback_rows=feedback is not None,
                 )
                 if weights is not None:
                     dm.train_dataset_synth.set_weights(weights)
@@ -613,6 +651,7 @@ def run_continual(
                             cohorts.monitoring,
                             wandb_run,
                             context_base,
+                            feedback=feedback if m == 0 else None,
                         )
                     member_summaries.append(summary)
                     if m == 0:
@@ -623,22 +662,24 @@ def run_continual(
                     next_budget = stage_budgets[stage_idx + 1]
                     add_count = next_budget - len(selected)
                     live_members = []
-                    for m in range(n_members):
-                        m_dir = stream if m == 0 else state_dir / f'member_{m}'
-                        m_model, _ = load_model_from_checkpoint(m_dir / 'last_weights.ckpt', device=device)
-                        live_members.append(m_model)
-                    predictor = Predictor(
-                        live_members,
-                        norm,
-                        stage_data.shape[-1],
-                        device,
-                        cfg.prediction_batch_size,
-                        child_seed(cfg.seed, 'continual_feature_sketch', stage_idx),
-                    )
+                    predictor = None
+                    if feedback is None:
+                        for m in range(n_members):
+                            m_dir = stream if m == 0 else state_dir / f'member_{m}'
+                            m_model, _ = load_model_from_checkpoint(m_dir / 'last_weights.ckpt', device=device)
+                            live_members.append(m_model)
+                        predictor = Predictor(
+                            live_members,
+                            norm,
+                            stage_data.shape[-1],
+                            device,
+                            cfg.prediction_batch_size,
+                            child_seed(cfg.seed, 'continual_feature_sketch', stage_idx),
+                        )
                     selected_set = set(selected)
                     sel_started = time.monotonic()
                     if generating:
-                        chosen, new_factors, details = generator.acquire(budget, next_budget, predictor)
+                        chosen, new_factors, details = generator.acquire(budget, next_budget, predictor, feedback=feedback)
                         candidate_count = details.get('available_candidates')
                     else:
                         if continual.candidate_window == 'disjoint_shard':
@@ -825,13 +866,13 @@ def run_continual(
                 rmodel.cpu()
 
 
-            if source_inventory() != settings['sources']:
+            if continual_sources() != settings['sources']:
                 raise RuntimeError('Sampling source changed during continual experiment')
             report = dict(
                 status='complete',
                 accepted=len(selected),
                 shared_initial_labels=len(reference_ids),
-                newly_accepted=len(selected) - len(reference_ids),
+                newly_accepted=len(selected) - initial_budget,
                 training_draw_slots=len(selected),
                 unique_training_inputs=len(rows),
                 unique_labels_accessed=len(oracle.revealed) + (generator.store.count-len(generator.store.initial_rows) if generating else 0),
@@ -881,6 +922,20 @@ def run_continual(
                 sources_unchanged=True,
                 source_trajectories_copied=False,
             )
+            if full_hggs:
+                coarse_count, _ = gf_plan(initial_budget)
+                if (len(oracle.revealed) != coarse_count
+                        or report['unique_labels_accessed'] != coarse_count + final_budget - initial_budget
+                        or len(selected) != final_budget):
+                    raise RuntimeError('Full HGGS query or training budget mismatch')
+                report.update(gf_count=initial_budget, coarse_labels=coarse_count,
+                              gf_distance_mode=full_gf['distance_mode'], gf_boundary_count=len(full_gf['boundary_ids']),
+                              gf_optimizer_steps=full_gf['pilot_optimizer_steps'],
+                              gf_seconds=full_gf['pilot_seconds'], mgs_cycles=acq_rounds,
+                              gf_to_main_resets=1, main_model_resets=1,
+                              total_seconds_including_gf=report['seconds'] + full_gf['pilot_seconds'])
+                report['auxiliary_fno_optimizer_steps'] += full_gf['pilot_optimizer_steps']
+                publish_file(state_dir/'hggs_full_gf.json', data_dir/'hggs_full_gf.json')
             write_acquisitions(directory/'acquisitions.csv', selected, factors, stage_records, pool,
                                generator.store if generating else None)
             publish_file(stream/'history.csv', directory/'history.csv')

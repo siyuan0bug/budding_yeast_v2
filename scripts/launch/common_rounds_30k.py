@@ -7,19 +7,28 @@ from dataclasses import replace
 import numpy as np
 
 from budding_yeast_v2.data.dataset_archive import TrajectoryStore, atomic_json, file_sha256
+from budding_yeast_v2.utils.sampling.baseline.hggs_full import HGGS_DISTANCE
 from budding_yeast_v2.utils.sampling.benchmark.protocol import BenchmarkConfig, prepare_protocol
+from budding_yeast_v2.utils.sampling.benchmark.reports import normalized_columns
 from budding_yeast_v2.utils.sampling.generation.cohorts import verify_frozen_rules
-from budding_yeast_v2.utils.sampling.layout import RESULTS, profile
+from budding_yeast_v2.utils.sampling.layout import DATA, RESULTS, profile
+from budding_yeast_v2.scripts.launch.round_evidence import check_identity, check_evidence
 
-BATCH = RESULTS / 'batches/common_rounds_5k_30k_100plus100'
-SHARED = RESULTS / 'shared/pool100k_5k_30k_100plus100'
+LHS_SPEC = DATA / 'offline_pools/lhs_matched_100000_seed42/lhs_specification.json'
+
+BASE = BenchmarkConfig()
+CONFIG = replace(BASE, budgets=(5000, 30000), epochs=(10, 200), warmup=(5, 10))
+# The original split lives under the historical loss profile. Keep its files immutable.
+SPLIT_BASE = replace(BASE, loss='rel_l2_safe')
+SUFFIX = '' if CONFIG.loss == SPLIT_BASE.loss else '_' + profile(CONFIG)
+BATCH = RESULTS / ('batches/common_rounds_5k_30k_100plus100_lhs10' + SUFFIX)
+SHARED = RESULTS / ('shared/pool100k_5k_30k_100plus100' + SUFFIX)
 RUN_ROOT = RESULTS / 'protocol_5k_30k_100plus100'
 SCHEDULE = dict(epochs=200, acquisition_epochs=100, acquisition_rounds=10,
                 steps_per_epoch=235, warmup=10, lr_schedule='wsd',
-                candidate_window='disjoint_shard', generation_mode='continuous')
+                candidate_window='disjoint_shard', generation_mode='continuous',
+                test_scope='source', step_mode='fixed', retrain_final=False)
 SEEDS = (42, 123, 1024)
-BASE = BenchmarkConfig()
-CONFIG = replace(BASE, budgets=(5000, 30000), epochs=(10, 200), warmup=(5, 10))
 LEGACY_FILES = (
     'config.json', 'train.log', 'loss.png', 'performance.csv',
     'stream/loss.png', 'stream/history.csv', 'stream/model.ckpt',
@@ -33,9 +42,10 @@ LEGACY_FILES = (
 
 def prepare(seeds, lhs_spec):
     for seed in seeds:
-        old = RESULTS/'shared/pool100k_rel_l2_safe'/f'seed_{seed}'/'configurations'/profile(BASE)
+        old = RESULTS/'shared/pool100k_rel_l2_safe'/f'seed_{seed}'/'configurations'/profile(SPLIT_BASE)
         previous = json.loads((old/'protocol.json').read_text())
-        cfg = BenchmarkConfig(**dict(previous['config'], budgets=CONFIG.budgets,
+        cfg = BenchmarkConfig(**dict(previous['config'], budgets=CONFIG.budgets, loss=CONFIG.loss,
+                                    relative_l2_eps=CONFIG.relative_l2_eps,
                                     epochs=CONFIG.epochs, warmup=CONFIG.warmup)).validate()
         root = prepare_protocol({k: v['path'] for k,v in previous['pools'].items()}, SHARED, cfg)
         report = json.loads((root/'protocol.json').read_text())
@@ -51,7 +61,10 @@ def prepare(seeds, lhs_spec):
         with np.load(ref['path']) as z:
             if z['mutant_names'].size != 126:
                 raise ValueError('Unexpected real reference count')
-        atomic_json(root/'protocol.json', dict(report, real_reference=ref))
+        if 'real_reference' not in report:
+            atomic_json(root/'protocol.json', dict(report, real_reference=ref))
+        elif report['real_reference'] != ref:
+            raise ValueError('Shared protocol real reference mismatch')
     atomic_json(BATCH/'schedule.json', SCHEDULE)
 
 
@@ -88,6 +101,8 @@ def expected_files(method):
         files += ['data/ode_attempts.jsonl', 'data/acquisition.jsonl']
     if method == 'hggs_gf_mgs':
         files.append('data/hggs_round_gf.json')
+    if method in HGGS_DISTANCE:
+        files += ['data/hggs_full_gf.json', 'data/ode_attempts.jsonl', 'data/acquisition.jsonl']
     if method == 'clustering_sensitivity':
         files.append('data/cluster_distribution.npz')
     return files
@@ -118,24 +133,76 @@ def _expected_step_trajectory(config, report):
     return epoch_cum, round_cum, cum
 
 
+def _verify_full_hggs(directory, method, config, report):
+    prefix = CONFIG.budgets[0]
+    gf = json.loads((directory/'data/hggs_full_gf.json').read_text())
+    labels = json.loads((directory/'data/label_access.json').read_text())
+    if (gf['distance_mode'] != HGGS_DISTANCE[method]
+            or config['pool'] != 'lhs' or report['generation_mode'] != 'continuous'
+            or report['optimizer_steps'] != 47000 or report['steps_per_epoch'] != 235
+            or report['unique_labels_accessed'] != 35000 or report['unique_training_inputs'] != 30000
+            or report['coarse_labels'] != 10000 or report['gf_count'] != prefix
+            or report['newly_accepted'] != 25000 or report['mgs_cycles'] != 10
+            or gf['budgets'] != [2000, 2600, 3200, 3800, 4400, 5000]
+            or len(gf['selected_ids']) != prefix or len(set(gf['selected_ids'])) != prefix
+            or gf['boundary_ids'] != gf['selected_ids'][:2000]
+            or len(gf['coarse_source_ids']) != 10000 or len(set(gf['coarse_source_ids'])) != 10000
+            or sorted(gf['coarse_source_ids']) != labels['revealed_ids']
+            or not set(gf['selected_ids']) <= set(gf['coarse_source_ids'])
+            or report['gf_optimizer_steps'] != gf['pilot_optimizer_steps'] or report['gf_optimizer_steps'] != 14100
+            or len(report['stage_records']) != 11):
+        raise ValueError('Inconsistent full HGGS GF or query accounting')
+    for stage in report['stage_records'][:-1]:
+        details = stage['selection']['diagnostics']
+        if (details['phase'], details['crossover_count'], details['mutation_count']) != ('mgs', 1500, 1000):
+            raise ValueError('Unexpected HGGS A/D quota')
+
+
+def verify_performance(path, metrics):
+    """Check new runs against the full-precision summaries saved in completion.json."""
+    with path.open(newline='') as handle:
+        rows = list(csv.DictReader(handle))
+    if len(rows) != len(metrics) or {row['domain'] for row in rows} != set(metrics):
+        raise ValueError('Incorrect performance domains')
+    for row in rows:
+        values = metrics[row['domain']]
+        for key, expected in normalized_columns(values).items():
+            if key == 'valid_channel_r2' and expected is None and row.get(key) == '':
+                continue  # Every channel is constant.
+            if (not row.get(key) or expected in ('', None)
+                    or not math.isfinite(float(row[key])) or float(row[key]) != expected):
+                raise ValueError(f"Missing or inconsistent {row['domain']} {key} in {path}")
+
+
 def verify_result(directory, method):
     compact = (directory/'completion.json').is_file()
     marker = 'completion.json' if compact else '_state/completion.json'
     report = json.loads((directory/marker).read_text())
     config = json.loads((directory/'config.json').read_text())
     protocol = json.loads((SHARED/f"seed_{config['seed']}"/'protocol.json').read_text())
+    formal = directory.parents[2].name == 'lhs'
+    if formal:
+        root = SHARED/directory.name
+        check_identity(directory, method, root, SCHEDULE, LHS_SPEC)
+        required = set(expected_files(method)) - {'completion.json', 'train.log'}
+        if not compact or not required.issubset(report['artifacts']):
+            raise ValueError('Formal result lacks checksummed artifacts')
     epoch_cum, round_cum, total_steps = _expected_step_trajectory(config, report)
+    full_hggs = method in HGGS_DISTANCE
+    prefix, increment = 5000, 2500
     if (config['protocol'] != protocol['fingerprint'] or config['pool'] != directory.parents[2].name
             or directory.name != f"seed_{config['seed']}" or report['normalization'] != 'initial_train_frozen'
-            or report['main_model_resets'] != 0 or report['training_draw_slots'] != 30000
+            or report['main_model_resets'] != int(full_hggs) or report['training_draw_slots'] != 30000
             or report['status'] != 'complete' or config['method'] != method
-            or report['stage_budgets'] != list(range(5000,30001,2500))
+            or report['stage_budgets'] != list(range(prefix, 30001, increment))
             or report['stage_epochs'] != [10]*10+[100] or report['optimizer_steps'] != total_steps
             or report['adam_step'] != total_steps or not 101 <= report['final_best_epoch'] <= 200):
         raise ValueError(f'Unexpected completed protocol in {directory}')
     if report['ensemble_members'] != (2 if method in ('power', 'topk') else 1):
         raise ValueError('Unexpected ensemble size')
-    if (config.get('continual', {}).get('candidate_window') == 'disjoint_shard'
+    if full_hggs:
+        _verify_full_hggs(directory, method, config, report)
+    elif (config.get('continual', {}).get('candidate_window') == 'disjoint_shard'
             and 'unique_labels_accessed' in report
             and int(report['unique_labels_accessed']) > 30000):
         raise ValueError(f"Exceeded strict 30k ODE/label budget: {report['unique_labels_accessed']}")
@@ -152,20 +219,27 @@ def verify_result(directory, method):
         with (directory/'acquisitions.csv').open() as handle:
             slots = csv.DictReader(handle)
             for index, slot in enumerate(slots, start=1):
-                expected_round = (index - 1) // 2500 + 1
-                if (int(slot['slot']) != 5000 + index or int(slot['round']) != expected_round
+                expected_round = (index - 1) // increment + 1
+                if (int(slot['slot']) != prefix + index or int(slot['round']) != expected_round
                         or int(slot['end_epoch']) != expected_round * 10
                         or int(slot['optimizer_steps']) != round_cum[expected_round]):
                     raise ValueError('Acquisition ledger schedule mismatch')
-            if slots.line_num != 25001:
+            if slots.line_num != 30000 - prefix + 1:
                 raise ValueError('Incomplete acquisition ledger')
+    if formal:
+        check_evidence(directory, method, root, protocol, report)
     log = (directory/'train.log').read_text()
     for token in ('[Epoch 200/200]', f'member=0 steps={total_steps}', '[ACQUIRE]', '[CHECKPOINT]', '[COMPLETE]'):
         if token not in log:
             raise ValueError(f'Missing log entry {token} in {directory}')
     with (directory/'performance.csv').open() as f:
-        if {r['domain'] for r in csv.DictReader(f)} != {'mutation_test','lhs_test','real_mutants'}:
+        expected = {'real_mutants', config['pool'] + '_test'}
+        if config.get('continual', {}).get('test_scope', 'both') == 'both':
+            expected.update(('mutation_test', 'lhs_test'))
+        if {r['domain'] for r in csv.DictReader(f)} != expected:
             raise ValueError('Missing evaluation domain')
+    if config.get('continual', {}).get('test_scope') == 'source':
+        verify_performance(directory/'performance.csv', report['stream_metrics'])
     history = 'history.csv' if compact else 'stream/history.csv'
     with (directory/history).open() as f:
         reader = csv.DictReader(f)

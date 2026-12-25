@@ -116,3 +116,186 @@ def test_verify_result_supports_natural_epoch_step_schedule(tmp_path, monkeypatc
         + ''.join(f'{e},{235*e},1,1,1,1,1,1,1\n' for e in range(1, 201)))
     with pytest.raises(ValueError, match='Incomplete primary epoch history'):
         batch.verify_result(run, 'random')
+
+
+def test_hggs_full_accounting_and_quota(tmp_path):
+    data = tmp_path / 'data'
+    data.mkdir()
+    gf = dict(distance_mode='zscore', budgets=[2000, 2600, 3200, 3800, 4400, 5000],
+              coarse_source_ids=list(range(10000)), selected_ids=list(range(5000)),
+              boundary_ids=list(range(2000)), pilot_optimizer_steps=14100)
+    (data / 'hggs_full_gf.json').write_text(json.dumps(gf))
+    ledger = data / 'label_access.json'
+    ledger.write_text(json.dumps(dict(revealed_ids=gf['coarse_source_ids'])))
+    report = dict(generation_mode='continuous', optimizer_steps=47000, steps_per_epoch=235,
+                  gf_count=5000, coarse_labels=10000, unique_labels_accessed=35000,
+                  unique_training_inputs=30000, gf_optimizer_steps=14100, newly_accepted=25000,
+                  mgs_cycles=10, stage_records=[
+                      dict(selection=dict(diagnostics=dict(phase='mgs', crossover_count=1500, mutation_count=1000)))
+                      for _ in range(10)] + [dict(selection=None)])
+
+    def check(**updates):
+        batch._verify_full_hggs(tmp_path, 'hggs_full_z', dict(pool='lhs'), dict(report, **updates))
+
+    check()
+    for wrong_count in (30000, 45000):
+        with pytest.raises(ValueError, match='query accounting'):
+            check(unique_labels_accessed=wrong_count)
+    details = report['stage_records'][9]['selection']['diagnostics']
+    details.update(crossover_count=900, mutation_count=600)
+    with pytest.raises(ValueError, match='A/D quota'):
+        check()
+    details.update(crossover_count=1500, mutation_count=1000)
+    ledger.write_text(json.dumps(dict(revealed_ids=list(range(1, 10001)))))
+    with pytest.raises(ValueError, match='query accounting'):
+        check()
+
+
+def test_lhs_queue_matches_protocol_and_routes(tmp_path, monkeypatch, capsys):
+    import sys
+    from budding_yeast_v2.scripts.launch import run_common_rounds_gpu03 as queue
+
+    monkeypatch.setattr(queue, 'QUEUE_DIR', tmp_path)
+    monkeypatch.setattr(queue, 'PROTOCOL_ROOT', tmp_path)
+    (tmp_path/'schedule.json').write_text(json.dumps(queue.SCHEDULE))
+    for seed in queue.SEEDS:
+        path = tmp_path/f'seed_{seed}'/'protocol.json'
+        path.parent.mkdir()
+        path.write_text(json.dumps(dict(fingerprint=str(seed), config=dict(
+            budgets=[5000, 30000], seed=seed, batch_size=128, loss='rel_l2_safe'))))
+    monkeypatch.setattr(sys, 'argv', ['queue', '--dry-run'])
+    queue.main()
+    tasks = [json.loads(row) for row in capsys.readouterr().out.splitlines()]
+    assert len(tasks) == len({row['output'] for row in tasks}) == 30
+    assert {r['pool'] for r in tasks} == {'lhs'}
+    assert {r['method'] for r in tasks if r['acquisition'] == 'pool'} == {
+        'random', 'topk', 'power', 'lcmd_ll', 'lev_ll', 'ntk_minvar_ll'}
+    assert {r['method'] for r in tasks if r['acquisition'] == 'generated'} == queue.ODE_METHODS == {
+        'breed', 'ogas_round', 'random_generate', 'hggs_full_z'}
+    for row in tasks:
+        assert row['unique_labels'] == (35000 if row['method'] == 'hggs_full_z' else 30000)
+        assert row['main_updates'] == 47000
+        assert '--lhs-config' in row['command']
+    assert queue.SCHEDULE['test_scope'] == 'source'
+    assert queue.SCHEDULE['generation_mode'] == 'continuous'
+    assert queue.SCHEDULE['candidate_window'] == 'disjoint_shard'
+
+
+def test_minvar_has_extra_vram_and_no_queue_colocation():
+    from budding_yeast_v2.scripts.launch.run_common_rounds_gpu03 import eligible_gpus
+    running = [dict(gpu=1, task=dict(method='power')), dict(gpu=0, task=dict(method='ntk_minvar_ll'))]
+    free = {0: 30000, 1: 30000, 2: 12000, 3: 30000}
+    assert eligible_gpus('ntk_minvar_ll', (0, 1, 2, 3), running, free) == [3]
+    assert eligible_gpus('breed', (0, 1, 2), running, free) == [2, 1]
+
+
+def test_progress_reports_write_normalized_fields_for_each_domain(tmp_path):
+    import csv
+    from budding_yeast_v2.utils.evaluation.metrics import summarize
+    from budding_yeast_v2.utils.sampling.benchmark.reports import write_performance_csv
+
+    y = np.arange(3 * 16 * 4, dtype=np.float32).reshape(3, 16, 4)
+    values = {'lhs_test': summarize(y+1, y), 'real_mutants': summarize(y+2, y)}
+    path = tmp_path/'performance.csv'
+    write_performance_csv(path, [dict(round=0, training_rows=30000, metrics=values,
+                                     training_draw_slots=30000, unique_training_inputs=30000, optimizer_steps=47000)])
+    batch.verify_performance(path, values)
+    with path.open() as f:
+        first, second = csv.DictReader(f)
+    assert first['optimizer_steps'] == '47000'
+    for name in ('NMSE', 'NRMSE', 'NMAE', 'NMaxE', 'valid_channel_r2', 'mean_sample_nrmse',
+                 'median_sample_nrmse', 'p90_sample_nrmse', 'p95_sample_nrmse',
+                 'worst_10pct_mean_nrmse', 'max_sample_nrmse', 'std_sample_nrmse'):
+        assert float(first[name]) == values['lhs_test'][name.lower()]
+        assert float(second[name]) == values['real_mutants'][name.lower()]
+    values['real_mutants']['nrmse'] = 999
+    with pytest.raises(ValueError, match='real_mutants NRMSE'):
+        batch.verify_performance(path, values)
+
+
+def test_missing_legacy_metrics_stay_blank(tmp_path):
+    import csv
+    from budding_yeast_v2.utils.sampling.benchmark.reports import write_performance_csv
+
+    path = tmp_path/'performance.csv'
+    metrics = {'lhs_test': dict(all_variables={'MAE': 1., 'MSE': 2., 'Relative L2': .2, 'Correlation': .5})}
+    write_performance_csv(path, [dict(round=0, training_rows=30000, metrics=metrics)])
+    with path.open() as f:
+        row = next(csv.DictReader(f))
+    assert row['NMSE'] == row['NMaxE'] == row['worst_10pct_mean_nrmse'] == ''
+    assert 'optimizer_steps' not in row
+
+
+def test_batch_limits_and_ode_bypass():
+    from budding_yeast_v2.scripts.launch import run_common_rounds_gpu03 as q
+    pending = [dict(method='breed'), dict(method='random')]
+    running = [dict(gpu=i % 4, task=dict(method='hggs_full_z')) for i in range(5)]
+    free = dict.fromkeys(q.GPUS, 40000)
+    assert q.choose_job(pending, q.GPUS, running[:4], free) == (pending[0], 0)
+    assert q.choose_job(pending, q.GPUS, running, free) == (pending[1], 1)
+    running.extend(dict(gpu=i % 4, task=pending[1]) for i in range(5, 12))
+    assert q.choose_job(pending, q.GPUS, running[:-1], free) == (pending[1], 3)
+    assert q.choose_job(pending, q.GPUS, running, free) is None
+    assert q.eligible_gpus('power', q.GPUS, running, free) == []
+    env = q.make_env(1)
+    assert q.GPUS == (0, 1, 2, 3) and q.STAGGER_SECONDS == 25
+    assert env['CUDA_VISIBLE_DEVICES'] == '1' and env['SAMPLING_MIN_AVAILABLE_GIB'] == '100'
+    assert env['SAMPLING_SCORING_CONCURRENCY'] == '3' and env['SAMPLING_MAX_TOTAL_JOBS'] == '12'
+    for key in ('SAMPLING_IO_CONCURRENCY', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS'):
+        assert env[key] == '2'
+
+
+@pytest.mark.parametrize('resource', ['ram', 'disk', 'load', 'missing', 'gpu', 'ok'])
+def test_batch_admission(monkeypatch, resource):
+    from types import SimpleNamespace
+    from budding_yeast_v2.scripts.launch import run_common_rounds_gpu03 as q
+    def memory():
+        if resource == 'missing':
+            raise OSError('memory probe failed')
+        return (0, (99 if resource == 'ram' else 100)*2**30)
+    monkeypatch.setattr(q, 'memory_status', memory)
+    monkeypatch.setattr(q.shutil, 'disk_usage', lambda path: SimpleNamespace(
+        free=(19 if resource == 'disk' else 20)*2**30))
+    monkeypatch.setattr(q.os, 'getloadavg', lambda: (15 if resource == 'load' else 14, 0, 0))
+    monkeypatch.setattr(q.os, 'sched_getaffinity', lambda pid: range(4))
+    def gpu():
+        if resource == 'gpu':
+            raise q.subprocess.TimeoutExpired('probe', 15)
+        return {1: 30000}
+    monkeypatch.setattr(q, 'gpu_free_mib', gpu)
+    task = dict(method='power')
+    job, reason = q.admission([task], (1,), [])
+    if resource == 'ok':
+        assert job == (task, 1) and not reason
+    else:
+        assert job is None and reason
+
+
+def test_queue_tracks_child_and_stops_dispatch_on_guard_abort(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from budding_yeast_v2.scripts.launch import run_common_rounds_gpu03 as q
+    calls = []
+    child = SimpleNamespace(pid=99999999, returncode=-15, wait=lambda timeout: -15)
+    guard = SimpleNamespace(aborted=False, reason='test RAM floor')
+    @contextmanager
+    def track(proc):
+        assert proc is child
+        calls.append('registered')
+        guard.aborted = True
+        yield
+        calls.append('released')
+    guard.track = track
+    monkeypatch.setattr(q, 'QUEUE_DIR', tmp_path)
+    monkeypatch.setattr(q, 'is_completed', lambda *args: False)
+    monkeypatch.setattr(q.signal, 'signal', lambda *args: None)
+    monkeypatch.setattr(q.time, 'sleep', lambda *args: None)
+    monkeypatch.setattr(q, 'host_blockers', lambda: [])
+    monkeypatch.setattr(q, 'gpu_free_mib', lambda: {1: 40000})
+    monkeypatch.setattr(q.subprocess, 'Popen', lambda *args, **kwargs: child)
+    with (tmp_path/'lock').open('a') as lock, pytest.raises(SystemExit) as error:
+        q.run_queue(('lhs',), (1,), guard, lock)
+    assert error.value.code == 1 and calls == ['registered', 'released']
+    status = json.loads((tmp_path/'queue_status.json').read_text())
+    assert status['tasks'][0]['status'] == 'interrupted'
+    assert status['counts']['pending'] == 29

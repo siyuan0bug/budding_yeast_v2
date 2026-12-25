@@ -37,6 +37,7 @@ class OGASConfig:
     discriminator_weight_decay: float = .01
     discriminator_logit_penalty: float = .03
     discriminator_dropout: float = .1
+    melissa_mlp: bool = False
     clamp_x0: bool = True
     dynamic_condition_range: bool = True
 
@@ -123,6 +124,40 @@ class ConditionalDenoiser(nn.Module):
         return self.output(h)
 
 
+class MelissaDenoiser(nn.Module):
+    """Melissa be91967 MLPUNet, including its scalar condition and null token."""
+
+    def __init__(self, dimension, width):
+        super().__init__()
+        if width % 2:
+            raise ValueError('Melissa time embedding requires even width')
+        self.width = width
+        emb = 4 * width
+        self.time = nn.Linear(width, emb)
+        self.combine = nn.Sequential(nn.SiLU(), nn.Linear(emb, emb))
+        self.input = nn.Linear(dimension, width)
+        self.blocks = nn.ModuleList([
+            nn.ModuleDict(dict(norm=nn.LayerNorm(width), linear=nn.Linear(width, width),
+                               proj=nn.Linear(emb, width))) for _ in range(2)])
+        self.output = nn.Sequential(nn.LayerNorm(width), nn.Linear(width, dimension))
+        self.condition = nn.Sequential(nn.Linear(1, width), nn.SiLU(), nn.Linear(width, emb))
+        self.null = nn.Parameter(torch.randn(1, emb))
+
+    def forward(self, x, t, signal, drop=None):
+        half = self.width // 2
+        freq = torch.exp(torch.arange(half, device=x.device) * (-np.log(10000) / max(1, half-1)))
+        angle = t[:, None] * freq
+        time = self.time(torch.cat((angle.sin(), angle.cos()), dim=1))
+        cond = self.condition(signal[:, None])
+        if drop is not None:
+            cond = torch.where(drop[:, None], self.null, cond)
+        fused = nn.functional.silu(self.combine(time + cond))
+        h = self.input(x)
+        for block in self.blocks:
+            h = (block.linear(nn.functional.silu(block.norm(h))) + block.proj(fused)) + h
+        return self.output(h)
+
+
 class RatioDiscriminator(nn.Module):
     """Official RatioMLP with thread-safe generator-seeded inverted dropout."""
     def __init__(self,dimension,dropout=.1):
@@ -153,9 +188,17 @@ class ConditionalOGAS:
         z0=(x-self.mean)/self.scale
         self.bound_low=z0.min(0).astype(np.float32);self.bound_high=z0.max(0).astype(np.float32)
         self.dimension=x.shape[1]
+        if config.melissa_mlp:
+            if (x < 0).any() or (x > 1).any() or config.discriminator_dropout != 0:
+                raise ValueError('Melissa requires unit coordinates and zero ratio dropout')
+            self.mean = self.bound_low = np.zeros(self.dimension, dtype=np.float32)
+            self.scale = self.bound_high = np.ones(self.dimension, dtype=np.float32)
         with torch.random.fork_rng(devices=[]):
             torch.random.default_generator.manual_seed(seed)
-            self.generator=ConditionalDenoiser(self.dimension,config.width,time_scale=config.diffusion_steps,
+            if config.melissa_mlp:
+                self.generator = MelissaDenoiser(self.dimension, config.width).to(device)
+            else:
+                self.generator=ConditionalDenoiser(self.dimension,config.width,time_scale=config.diffusion_steps,
                                               residual_modulation=config.paper_version=='arxiv_v1').to(device)
             self.discriminator=RatioDiscriminator(self.dimension,config.discriminator_dropout).to(device)
         self.noise_rng=torch.Generator(device=self.device).manual_seed(int(seed))
@@ -173,6 +216,10 @@ class ConditionalOGAS:
         self.signal_bounds=[];self.cycles=0
 
     def _update_bounds(self,x):
+        if self.config.melissa_mlp:
+            if np.any(x < 0) or np.any(x > 1):
+                raise ValueError('OGAS inputs outside unit domain')
+            return
         z=(np.asarray(x,dtype=np.float32)-self.mean)/self.scale
         self.bound_low=np.minimum(self.bound_low,z.min(0)).astype(np.float32)
         self.bound_high=np.maximum(self.bound_high,z.max(0)).astype(np.float32)
@@ -193,7 +240,6 @@ class ConditionalOGAS:
         if reference.shape!=(len(x),) or reference.dtype!=np.bool_:
             raise ValueError('OGAS feedback reference provenance must be aligned boolean flags')
         if not len(x):return
-        self._update_bounds(x)
         batch_mean=float(s.mean());batch_std=max(float(s.std()),1e-6)
         if not self.signal_initialized:
             self.signal_mean=batch_mean;self.signal_scale=batch_std;self.signal_initialized=True
@@ -206,33 +252,70 @@ class ConditionalOGAS:
         self.signal_bounds.append((float(standardized.min()),float(standardized.max())))
         if len(self.signal_bounds)>self.config.signal_window:
             self.signal_bounds=self.signal_bounds[-self.config.signal_window:]
+        self.append_standardized(encoding=x, scores=standardized, flags=reference)
+
+    def append_standardized(self, *, encoding, scores, flags):
+        """Insert ordered observations once, after either batch or legacy normalization."""
+        x = np.asarray(encoding, dtype=np.float32)
+        standardized = np.asarray(scores, dtype=np.float32)
+        reference = np.asarray(flags)
+        if (x.ndim != 2 or x.shape[1] != self.dimension or not len(x)
+                or standardized.shape != (len(x),) or reference.shape != (len(x),)
+                or reference.dtype != np.bool_ or not np.isfinite(x).all()
+                or not np.isfinite(standardized).all()):
+            raise ValueError('Invalid standardized OGAS history')
+        self._update_bounds(x)
         self.inputs=np.concatenate((self.inputs,x))[-self.config.capacity:]
         self.signals=np.concatenate((self.signals,standardized))[-self.config.capacity:]
         self.is_reference=np.concatenate((self.is_reference,reference))[-self.config.capacity:]
 
-    def train_cycle(self,reference_inputs):
-        if not len(self.inputs):raise ValueError('OGAS needs revealed feedback')
-        reference=self.normalize(reference_inputs)
-        if not len(reference):raise ValueError('Need nonempty legal reference proposal bank')
+    def train_cycle(self, reference_inputs):
+        if self.config.melissa_mlp:
+            raise ValueError('Continuous OGAS requires scheduled feedback updates')
+        reference = self.normalize(reference_inputs)
+        if not len(reference):
+            raise ValueError('Need nonempty legal reference proposal bank')
         self._update_bounds(reference_inputs)
-        x=self.normalize(self.inputs);signals=torch.tensor(self.signals,device=self.device)
-        diagnostics={}
-        for _ in range(self.config.updates):
+        diagnostics = self._updates(reference, self.config.updates)
+        self.cycles += 1
+        return dict(diagnostics, cycle=self.cycles, feedback_rows=len(self.inputs), updates=self.config.updates,
+                    buffer_reference_fraction=float(self.is_reference.mean()),
+                    implementation_version=OGAS_IMPLEMENTATION_VERSION)
+
+    def online_step(self):
+        if not self.config.melissa_mlp:
+            raise ValueError('Online updates require the Melissa model')
+        return self._updates(None, 1)
+
+    def _updates(self, reference, steps):
+        if not len(self.inputs):
+            raise ValueError('OGAS needs revealed feedback')
+        x=self.normalize(self.inputs)
+        signals=torch.tensor(self.signals,device=self.device)
+        for _ in range(steps):
             ids=torch.randint(len(x),(min(self.config.batch_size,len(x)),),device=self.device,generator=self.noise_rng)
-            refs=torch.randint(len(reference),(len(ids),),device=self.device,generator=self.noise_rng)
             values=x[ids];condition=signals[ids]
             self.discriminator.train()
-            logits=self.discriminator(torch.cat((values,reference[refs])),generator=self.noise_rng).squeeze(1)
+            if self.config.melissa_mlp:
+                uniform = torch.rand(values.shape, device=self.device, generator=self.noise_rng)
+                pair = torch.cat((uniform, values))
+            else:
+                refs = torch.randint(len(reference), (len(ids),), device=self.device, generator=self.noise_rng)
+                pair = torch.cat((values, reference[refs]))
+            logits=self.discriminator(pair,generator=self.noise_rng).squeeze(1)
             labels=torch.cat((torch.zeros(len(ids),device=self.device),torch.ones(len(ids),device=self.device)))
             dloss=nn.functional.binary_cross_entropy_with_logits(logits,labels)
             if self.config.paper_version=='arxiv_v2':
                 dloss=dloss+self.config.discriminator_logit_penalty*logits.square().mean()
             self.discriminator_optimizer.zero_grad();dloss.backward()
-            nn.utils.clip_grad_norm_(self.discriminator.parameters(),1.,error_if_nonfinite=True)
+            if not self.config.melissa_mlp:
+                nn.utils.clip_grad_norm_(self.discriminator.parameters(),1.,error_if_nonfinite=True)
             self.discriminator_optimizer.step()
             self.discriminator.eval()
             with torch.no_grad():
                 reference_logits=self.discriminator(values).squeeze(1)
+                if self.config.melissa_mlp:
+                    reference_logits = -reference_logits
                 reference_fraction=float(self.is_reference[ids.cpu().numpy()].mean())
                 weights=(density_weights_v2(reference_logits,buffer_reference_fraction=reference_fraction)
                     if self.config.paper_version=='arxiv_v2'
@@ -242,11 +325,12 @@ class ConditionalOGAS:
             abar=self.cumulative[t,None]
             perturbed=abar.sqrt()*values+(1-abar).sqrt()*noise
             drop=torch.rand(len(ids),device=self.device,generator=self.noise_rng)<self.config.condition_dropout
-            estimated=self.generator(perturbed,t.float()/self.config.diffusion_steps,condition,drop)
+            estimated=self.generator(perturbed,t if self.config.melissa_mlp else t.float()/self.config.diffusion_steps,condition,drop)
             loss=(weights*(estimated-noise).square().mean(1)).mean()
             if not torch.isfinite(loss) or not torch.isfinite(dloss):raise FloatingPointError('Nonfinite OGAS objective')
             self.optimizer.zero_grad();loss.backward()
-            nn.utils.clip_grad_norm_(self.generator.parameters(),1.,error_if_nonfinite=True)
+            if not self.config.melissa_mlp:
+                nn.utils.clip_grad_norm_(self.generator.parameters(),1.,error_if_nonfinite=True)
             self.optimizer.step()
             diagnostics=dict(diffusion_loss=float(loss.detach()),discriminator_loss=float(dloss.detach()),
                 weight_min=float(weights.min()),weight_max=float(weights.max()),
@@ -254,10 +338,7 @@ class ConditionalOGAS:
                 weight_cap_before_normalization=(1/max(reference_fraction,1/len(ids))
                     if self.config.paper_version=='arxiv_v2' else self.config.maximum_weight),
                 discriminator_reference_prior=.5)
-        self.cycles+=1
-        return dict(diagnostics,cycle=self.cycles,feedback_rows=len(self.inputs),updates=self.config.updates,
-                    buffer_reference_fraction=float(self.is_reference.mean()),
-                    implementation_version=OGAS_IMPLEMENTATION_VERSION)
+        return diagnostics
 
     @torch.no_grad()
     def sample_targets(self,count,reference_inputs,*,exploration=True):
@@ -285,7 +366,7 @@ class ConditionalOGAS:
         schedule=np.unique(np.linspace(0,self.config.diffusion_steps-1,
                                        min(self.config.sampling_steps,self.config.diffusion_steps),dtype=int))[::-1]
         for position,i in enumerate(schedule):
-            t=torch.full((count,),i/self.config.diffusion_steps,device=self.device)
+            t=torch.full((count,),i if self.config.melissa_mlp else i/self.config.diffusion_steps,device=self.device)
             conditional=self.generator(x,t,condition)
             unconditional=self.generator(x,t,condition,torch.ones(count,dtype=torch.bool,device=self.device))
             noise=guided_noise(conditional,unconditional,self.config.guidance_scale)
@@ -299,10 +380,14 @@ class ConditionalOGAS:
             previous=(self.cumulative[schedule[position+1]] if position+1<len(schedule)
                       else self.cumulative.new_tensor(1.))
             alpha=self.cumulative[i]/previous;beta=1-alpha
+            if self.config.melissa_mlp and len(schedule) == self.config.diffusion_steps:
+                beta = self.beta[i]
+                alpha = 1 - beta
             if position+1==len(schedule) and x0_bounded is not None:
                 x=x0_bounded
             else:
-                x=(x-beta*noise/sqrt_oma)/alpha.sqrt()
+                mean = x-beta*noise/sqrt_oma
+                x = (1/alpha).sqrt()*mean if self.config.melissa_mlp else mean/alpha.sqrt()
                 if position+1<len(schedule):
                     variance=beta*(1-previous)/(1-self.cumulative[i])
                     x+=variance.sqrt()*torch.randn(x.shape,device=self.device,generator=self.noise_rng)

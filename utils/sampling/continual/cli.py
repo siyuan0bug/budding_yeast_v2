@@ -8,7 +8,7 @@ from .runner import CONTINUAL_METHODS, ContinualConfig, run_continual
 def add_parser(subparsers):
     p = subparsers.add_parser(
         'continual',
-        help='Unified 200-epoch (120 acq + 80 decay) WSD continual AL (zero cold-start resets)',
+        help='Round-based continual AL with a configurable acquisition and finish schedule',
     )
     p.add_argument('--protocol', type=Path, required=True, help='Frozen shared splits, initial set and real reference')
     p.add_argument('--pool', choices=('mutation', 'lhs'), required=True)
@@ -27,6 +27,22 @@ def execute(args):
     configuration = {} if args.continual_config is None else json.loads(args.continual_config.read_text())
     cfg = ContinualConfig(**configuration).validate()
     if args.dry_run:
+        extra = {}
+        from ..baseline.hggs_full import HGGS_DISTANCE
+        if args.method in HGGS_DISTANCE:
+            from ..baseline.hggs_full import gf_plan
+            from .runner import continual_schedule
+            if args.pool != 'lhs' or cfg.generation_mode != 'continuous' or args.lhs_config is None:
+                raise ValueError(f'{args.method} needs continuous mode, lhs and --lhs-config')
+            root = args.protocol if args.protocol.is_dir() else args.protocol.parent
+            training = json.loads((root / 'protocol.json').read_text())['config']
+            n = int(training['budgets'][-1])
+            coarse, gf = gf_plan(training['budgets'][0])
+            epochs = cfg.epochs or int(training['epochs'][-1])
+            acq = cfg.acquisition_epochs or max(1, round(epochs * .6))
+            _, budgets, durations = continual_schedule(gf[-1], n, epochs, acq, cfg.acquisition_rounds)
+            extra[args.method] = dict(distance_mode=HGGS_DISTANCE[args.method], coarse_labels=coarse, gf_budgets=gf, gf_epochs=[durations[0]] * len(gf),
+                                      mgs_budgets=budgets, mgs_epochs=durations, unique_labels=coarse + n - gf[-1])
         print(
             json.dumps(
                 dict(
@@ -35,6 +51,7 @@ def execute(args):
                     protocol=str(args.protocol),
                     workflow='continual_rounds_wsd_v2',
                     continual=cfg.__dict__,
+                    **extra,
                 ),
                 ensure_ascii=False,
             )
