@@ -5,23 +5,32 @@
     "design": "../BASELINE_DESIGN_2026-12-25.md",
     "roster": "../BASELINES.md",
     "baseline_count": 10,
+    "input_exclusion": "Real exclusion by solver tolerance and raw float32 identity. Same-seed held-out exact matches blocked, near matches audited. Historical COMPASS 42/123/1024 for diagnostics only (616 overlapping training rows). See ../LHS_MATCHED_51_REVIEW_2026-12-26.md section 3.",
     "domain_audit": "../SAMPLING_DOMAIN_AUDIT_2026-12-25.md",
-    "domain_decision": "Keep Mutation and LHS-Matched-141 unchanged. No new Matched-51, IID or Sobol pool in the minimal comparison.",
+    "domain_decision": "LHS-51 QC passed, 3 paired splits frozen under /home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/shared/pool100k_5k_30k_100plus100_lhs51. 30 jobs prepared only. BUDDING_LHS51=1 selects the new queue. Wide-domain jobs paused.",
     "hggs_preferred": "hggs_full_z",
     "hggs_budget": {"coarse": 10000, "gf_boundary": 2000, "gf_residual_rounds": 5, "gf_per_round": 600, "main_initial": 5000, "mgs_rounds": 10, "mgs_a": 1500, "mgs_d": 1000, "final": 30000, "unique_labels": 35000, "auxiliary_updates": 14100, "main_updates": 47000},
-    "continual_test_scope": "source",
+    "continual_test_scope": "both",
+    "public_tests": {
+      "real_mutants": 126,
+      "mutation_test_per_seed": 5000,
+      "lhs_test_per_seed": 5000,
+      "validation_scope": "source",
+      "backfill_30k": "4 LHS seed 42 plus 3 Mutation Random and 3 historical COMPASS. Original training configs retained. Three test sets reported separately.",
+      "results": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/cross_both_5647284/performance.csv"
+    },
     "status": "hggs_full_z and hggs_full implemented and checked without training, ntk_minvar_ll trace kernel checked against author MinVar on CPU, trace kernel full GPU selection passed, continuous Breed and OGAS feedback checked without live simulation",
-    "training_started": false,
+    "training_started": true,
     "reevaluation": {
       "scope": "Existing Mutation Random and historical COMPASS, 3 seeds each, plus two separate 10k Power loss probes at seed 123. CPU only, same-source test and real_mutants.",
       "summary": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/reeval_30k_mutation_7cdcc17_20261225/README.md",
-      "status": "8 existing checkpoints rescored, 30 LHS tasks checked by dry-run only",
+      "status": "Historical CPU pass on 8 checkpoints. See public_tests for subsequent cross-domain backfill.",
       "hggs_decision": "Keep hggs_full_z as implemented, including mixed-marginal mapping after physical interpolation. Disclose discrete projection bias.",
       "new_training": false
     },
     "delivery_2026_12_26": {
       "plan": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100_lhs10/plan.json",
-      "status": "30 dry-run tasks matched plan, 150 targeted CPU tests passed, no training or ODE calls in this audit",
+      "status": "4 of 30 LHS runs finished with 10 acquisition rounds and 47000 main updates each. Cross-domain evaluations verified, 26 tasks not launched.",
       "queue_limits": {"jobs": 12, "per_gpu": 3, "ntk_per_gpu": 1, "ode_jobs": 5, "stagger_seconds": 25, "launch_ram_gib": 100, "runtime_ram_floor_gib": 100, "disk_free_gib": 20, "max_load_per_cpu": 3.5, "io_slots": 2, "scoring_slots": 3, "threads": 2},
       "audit": "../BASELINE_AUDIT_2026-12-26.md",
       "review_before_freeze": ["Live generation, resource use and checkpoint recovery under actual training"],
@@ -31,9 +40,9 @@
       "backfill": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/metric_writeback_20261226/manifest.json",
       "metrics": "8 original runs, mutation_test and real_mutants only. 41008 sample records verified, legacy cross-pool fields preserved."
     },
-    "pending": ["live generation and training validation", "HGGS end-to-end training and live ODE validation"]
+    "pending": ["26 LHS tasks not launched"]
   },
-  "updated_at": "2026-12-26T04:07:59+08:00",
+  "updated_at": "2026-12-26T17:17:07+08:00",
   "last_updated_by": "Codex",
   "canonical_journal": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/journal.md",
   "common_30k_batch": {"result_layout": 2, "status": "mutation_12_baselines_and_compass_clean8500_final_champion_completed", "pools": ["mutation", "lhs"], "seeds": [42, 123, 1024], "tasks": 108, "formal_runs_started": 72, "preflight": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/preflight_summary.json", "plan": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/plan.json"},

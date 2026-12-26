@@ -19,7 +19,7 @@ from budding_yeast_v2.utils.experiments.curves import loss_figure
 from budding_yeast_v2.utils.experiments.logging import tee_experiment_log,log_stage,log_event
 from budding_yeast_v2.utils.experiments.resources import resource_slot,exclusive_gpu_slot
 from ..baseline.hggs import HGGSConfig
-from ..benchmark.protocol import BenchmarkConfig,child_seed,effective_signatures
+from ..benchmark.protocol import BenchmarkConfig,child_seed,protected_keys
 from ..benchmark.runner import experiment_lock,source_inventory,training_costs
 from ..benchmark.rounds import fit_round
 from ..benchmark.reports import save_progress_reports
@@ -107,7 +107,7 @@ def run_hggs(protocol,pool,output,*,device='cpu',workers=4,bank_size=512,query_b
         # Do not spend a new ODE query on those known inputs during MGS.
         with np.load(root/f'{pool}_inputs.npz',allow_pickle=False) as inputs:
             coarse_rows=np.asarray(gf['coarse_source_ids'],dtype=int)
-            known_inputs=effective_signatures(inputs['params'][coarse_rows],inputs['y_init'][coarse_rows])
+            known_inputs=protected_keys(inputs['params'][coarse_rows],inputs['y_init'][coarse_rows])
         previous={} if state is None else state['domain']
         domain=FrozenBuddingDomain(pool,child_seed(cfg.seed,'generated_proposals'),state_dir/'proposals',
             lhs_config=lhs_config,forbidden=cohorts.forbidden,

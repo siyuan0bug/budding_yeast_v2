@@ -1,6 +1,6 @@
 """Pool-free continuous parameter space adapter for Track 2 query synthesis.
 
-- On 'lhs': maps bijectively between unit hypercube u in [0, 1]^141 (with the two
+- On 'lhs': maps unit quantiles (49 for LHS-51, 141 for legacy LHS) (with the two
   canonical coupled coordinates enforced) and exact legal LHS parameters via
   mixture_cdf / mixture_ppf.
 - On 'mutation': maps active varying parameters (fitted strictly on the shared
@@ -17,7 +17,7 @@ import numpy as np
 from budding_yeast_v2.data.systems.contracts import Candidate
 from budding_yeast_v2.data.systems.budding.lhs import mixture_atoms, mixture_cdf, mixture_ppf
 from budding_yeast_v2.data.systems.budding.offline_pool import source_hashes
-from budding_yeast_v2.data.systems.budding.real_mutants import effective_inputs, get_cached_real_params
+from budding_yeast_v2.data.systems.budding.real_mutants import effective_inputs, proposal_visible_key
 from budding_yeast_v2.data.systems.budding.specification import BuddingSystem, SPEC
 from ..generation.domain import FrozenBuddingDomain
 
@@ -47,7 +47,7 @@ class ContinuousBuddingDomain:
         self.counts = Counter()
         self.backend = BuddingSystem()
         self.defaults = self.backend.defaults()
-        self.reals = get_cached_real_params(self.defaults)
+        self.pending_visible = {}
         self.param_names = list(SPEC.param_names)
         self.rng = np.random.default_rng(np.random.SeedSequence([self.seed, 909]))
 
@@ -58,7 +58,12 @@ class ContinuousBuddingDomain:
         if kind == 'lhs':
             self.lhs_spec = json.loads(Path(lhs_config).read_text())
             self._coupled = [(self.param_names.index(s), self.param_names.index(t)) for s, t in LHS_COUPLED_PAIRS]
-            self.latent_dim = len(self.param_names)
+            self.quantile_names = self.param_names
+            if self.lhs_spec.get('version') == 'lhs_matched_51_v1':
+                aliases = dict((dst, src) for src, dst in LHS_COUPLED_PAIRS)
+                self.quantile_names = [k for k in self.lhs_spec['design_names'] if k not in aliases]
+                self._coupled = []
+            self.latent_dim = len(self.quantile_names)
             self.p_lo = None
             self.p_hi = None
             self.active = None
@@ -78,8 +83,8 @@ class ContinuousBuddingDomain:
         if source_hashes() != self.sources:
             raise RuntimeError('Canonical biology/generation sources changed during run')
 
-    def collides(self, vector):
-        return bool(np.any(np.all(np.abs(self.reals - vector) <= 1e-8 + 1e-5 * np.abs(self.reals), axis=1)))
+    def collides(self, vector, key=None):
+        return self.prior_domain.proposals.collides(vector, key)
 
     def _tie_coupled(self, u):
         for src, dst in self._coupled:
@@ -93,10 +98,10 @@ class ContinuousBuddingDomain:
         if self.kind == 'mutation':
             return np.clip((p[:, self.active] - self.p_lo[self.active]) / self.span, 0.0, 1.0)
         local_rng = rng if rng is not None else np.random.default_rng(self.seed + len(p))
-        u = np.empty_like(p, dtype=np.float64)
-        for j, name in enumerate(self.param_names):
+        u = np.empty((len(p), self.latent_dim))
+        for j, name in enumerate(self.quantile_names):
             parts = self.lhs_spec['marginals'][name]
-            x = p[:, j]
+            x = p[:, self.param_names.index(name)]
             hi_cdf = mixture_cdf(x, parts)
             lo_cdf = hi_cdf.copy()
             for val, mass in mixture_atoms(parts):
@@ -115,9 +120,15 @@ class ContinuousBuddingDomain:
             out[:, self.active] = self.p_lo[self.active] + arr * self.span
             return out
         tied = self._tie_coupled(arr.copy())
-        out = np.empty_like(tied)
+        out = np.empty((len(tied), len(self.param_names)))
+        fixed = self.lhs_spec.get('fixed_wt', {})
+        aliases = {dst: src for src, dst in LHS_COUPLED_PAIRS}
         for j, name in enumerate(self.param_names):
-            out[:, j] = mixture_ppf(tied[:, j], self.lhs_spec['marginals'][name])
+            if name in fixed:
+                out[:, j] = fixed[name]
+            else:
+                i = self.quantile_names.index(aliases.get(name, name))
+                out[:, j] = mixture_ppf(tied[:, i], self.lhs_spec['marginals'][name])
         return out
 
     def sample_prior_u(self, count, rng=None):
@@ -131,17 +142,18 @@ class ContinuousBuddingDomain:
         _, _, view = self.prior_domain.bank(count)
         return self.encode(view.params, rng=local_rng)
 
-    def sample_prior_candidates(self, count, rng=None, *, tag='prior'):
+    def sample_prior_candidates(self, count, rng=None, *, tag='prior', extra_seen=()):
         """Sample collision-free, unseen candidate proposals directly from the domain prior."""
         count = int(count)
         local_rng = rng if rng is not None else self.rng
+        local_seen = self._expand_keys(extra_seen)
         if self.kind == 'mutation':
-            self.prior_domain.seen = set(self.seen)
+            self.prior_domain.seen = self.seen | local_seen
             cands, sigs, view = self.prior_domain.bank(count)
+            self.pending_visible.update(self.prior_domain.pending_visible)
             self.counts['prior_proposals'] += count
             return cands, sigs, self.encode(view.params, rng=local_rng)
         cands, sigs, latents = [], [], []
-        local_seen = set()
         attempts = 0
         while len(cands) < count and attempts < max(20, count * 20):
             need = max(count - len(cands), 16)
@@ -159,6 +171,11 @@ class ContinuousBuddingDomain:
             raise RuntimeError(f'Prior LHS continuous proposals exhausted: {len(cands)}/{count}')
         return cands, sigs, np.asarray(latents, dtype=np.float64)
 
+    def _expand_keys(self, signatures):
+        keys = set(signatures)
+        keys.update(self.pending_visible[s] for s in tuple(keys) if s in self.pending_visible)
+        return keys
+
     def make_candidates(self, u_batch, *, tag='continuous', extra_seen=()):
         """Decode latent points into canonical-IC, holdout/real-collision-free Candidates."""
         self.verify()
@@ -167,24 +184,26 @@ class ContinuousBuddingDomain:
             return [], [], np.empty((0, self.latent_dim), dtype=np.float64)
         params_mat = self.decode(u_arr)
         candidates, signatures, accepted_u = [], [], []
-        local = set(extra_seen)
+        local = self._expand_keys(extra_seen)
         for row_u, row_p in zip(u_arr, params_mat):
             index = self.next_index
             self.next_index += 1
             self.counts['proposals'] += 1
             overrides = dict(zip(self.param_names, map(float, row_p)))
             vector = effective_inputs(overrides, self.defaults)
-            if self.collides(vector):
+            key = proposal_visible_key(overrides, self.defaults, vector)
+            if self.collides(vector, key):
                 self.counts['real_collision'] += 1
                 continue
             signature = hashlib.sha256(vector.astype('<f8').tobytes()).hexdigest()
-            if signature in self.forbidden:
+            if signature in self.forbidden or key in self.forbidden:
                 self.counts['holdout_collision'] += 1
                 continue
-            if signature in self.seen or signature in local:
+            if signature in self.seen or signature in local or key in self.seen or key in local:
                 self.counts['duplicate_proposal'] += 1
                 continue
-            local.add(signature)
+            local.update((signature, key))
+            self.pending_visible[signature] = key
             candidate = Candidate(
                 sample_id=index + 1,
                 name=f'Generated-{self.kind}-{index:09d}',
@@ -200,6 +219,7 @@ class ContinuousBuddingDomain:
                     source_candidate_id=1_000_000_000 + index,
                     sampling_paradigm=f'continuous_{tag}_{self.kind}',
                     continuous_pool_free=True,
+                    model_input_key=key,
                 ),
             )
             candidates.append(candidate)
@@ -209,10 +229,14 @@ class ContinuousBuddingDomain:
                                         if accepted_u else np.empty((0, self.latent_dim), dtype=np.float64))
 
     def consume(self, signature):
-        if signature in self.seen or signature in self.forbidden:
+        if signature not in self.pending_visible:
+            raise ValueError('Unknown or already consumed continuous query')
+        keys = {signature, self.pending_visible[signature]}
+        if not keys.isdisjoint(self.seen) or not keys.isdisjoint(self.forbidden):
             raise ValueError('Duplicate/forbidden continuous query')
-        self.seen.add(signature)
-        self.prior_domain.seen.add(signature)
+        del self.pending_visible[signature]
+        self.seen.update(keys)
+        self.prior_domain.seen.update(keys)
 
     def state(self):
         return dict(

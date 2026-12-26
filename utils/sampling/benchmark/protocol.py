@@ -8,6 +8,7 @@ import numpy as np
 
 from budding_yeast_v2.data.dataset_archive import TrajectoryStore, atomic_json, fingerprint
 from budding_yeast_v2.data.systems.budding.parameters import PARAM_KEYS, get_default_params
+from budding_yeast_v2.data.systems.budding.real_mutants import visible_signatures
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,34 @@ def effective_signatures(params, initial):
                        for row in vectors])
 
 
+def protected_keys(params, initial):
+    return set(effective_signatures(params, initial)).union(visible_signatures(params, initial))
+
+
+def _input_groups(inputs):
+    """Join both identities transitively. Unchanged groups keep their original split key."""
+    groups = defaultdict(list)
+    parent = {}
+    first = {}
+
+    def root(key):
+        while key in parent:
+            key = parent[key]
+        return key
+
+    for name, data in inputs.items():
+        params, initial = data['params'], data['y_init']
+        for row, (signature, key) in enumerate(zip(effective_signatures(params, initial),
+                                                   visible_signatures(params, initial), strict=True)):
+            a, b = root(signature), root(first.setdefault(key, signature))
+            if a != b:
+                parent[max(a, b)] = min(a, b)
+            groups[signature].append((name, row))
+    for key in parent:
+        groups[root(key)].extend(groups.pop(key))
+    return groups
+
+
 def _definition(pools, config):
     config.validate()
     stores = {name: TrajectoryStore(path) for name, path in sorted(pools.items())}
@@ -103,11 +132,12 @@ def prepare_protocol(pools, output, config=BenchmarkConfig()):
 
 def _prepare_protocol(pools, output, config):
     stores, definitions, identity = _definition(pools, config)
-    protocol_id = f'seed{config.seed}_{fingerprint(identity)[:12]}'
     root = protocol_location(pools, output, config)
     if (root / 'protocol.json').exists():
         import json
         existing = json.loads((root / 'protocol.json').read_text())
+        if 'grouping' in existing:
+            identity['grouping'] = 'effective_or_raw_float32_v2'
         if existing['fingerprint'] != fingerprint(identity):
             if existing['pools'] == definitions:
                 return derive_training_protocol(root,output,config)
@@ -118,13 +148,10 @@ def _prepare_protocol(pools, output, config):
                 raise ValueError(f'Protocol artifact changed: {path}')
         return root
     root.mkdir(parents=True, exist_ok=True)
-    groups = defaultdict(list)
-    inputs = {}
-    for name, store in stores.items():
-        inputs[name] = store.inputs()
-        signatures = effective_signatures(inputs[name]['params'], inputs[name]['y_init'])
-        for row, signature in enumerate(signatures):
-            groups[str(signature)].append((name, row))
+    identity['grouping'] = 'effective_or_raw_float32_v2'
+    protocol_id = f'seed{config.seed}_{fingerprint(identity)[:12]}'
+    inputs = {name: store.inputs() for name, store in stores.items()}
+    groups = _input_groups(inputs)
     ordered = sorted(groups)
     rng = np.random.default_rng(child_seed(config.seed, 'split'))
     ordered = [ordered[i] for i in rng.permutation(len(ordered))]
@@ -186,6 +213,7 @@ def derive_training_protocol(source,output,config):
             raise ValueError(f'Data/split setting changed: {key}; create a new protocol instead')
     pools={name:value['path'] for name,value in previous['pools'].items()}
     _,definitions,identity=_definition(pools,config)
+    if 'grouping' in previous:identity['grouping']=previous['grouping']
     if definitions!=previous['pools']:raise ValueError('Frozen pool definitions changed')
     protocol_id=f'seed{config.seed}_{fingerprint(identity)[:12]}'
     from ..layout import profile
@@ -216,6 +244,8 @@ def derive_repaired_protocol(source, pools, output, *, real_reference):
     previous = json.loads((source / 'protocol.json').read_text())
     config = BenchmarkConfig(**previous['config']).validate()
     stores, definitions, identity = _definition(pools, config)
+    if 'grouping' in previous:
+        identity['grouping'] = previous['grouping']
     if set(stores) != set(previous['pools']):
         raise ValueError('Pool set changed')
     for name, store in stores.items():

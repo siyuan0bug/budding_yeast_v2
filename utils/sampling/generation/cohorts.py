@@ -5,7 +5,8 @@ import numpy as np
 
 from budding_yeast_v2.data.dataset_archive import TrajectoryStore,file_sha256
 from ..benchmark.runner import input_view
-from ..benchmark.protocol import effective_signatures
+from ..benchmark.protocol import protected_keys
+from budding_yeast_v2.data.systems.budding.real_mutants import visible_signatures
 from ..contracts import PoolInputs
 from budding_yeast_v2.utils.evaluation.metrics import summarize
 from budding_yeast_v2.utils.evaluation.reporting import (save_real_evaluation,export_sample_metrics,save_global_metrics)
@@ -36,13 +37,18 @@ class FrozenCohorts:
             if file_sha256(root/name)!=digest:raise ValueError('Shared protocol artifact changed')
         self.validation=[];self.tests=[];self.forbidden=set();self.initial_inputs=None;self.initial_rows=None
         self.source=None
+        model_keys = {role: set() for role in ("candidates", "validation", "test")}
         for name,definition in sorted(self.protocol['pools'].items()):
             source=TrajectoryStore(definition['path'])
             if source.digest!=definition['sha256']:raise ValueError('Frozen source pool changed')
             with np.load(root/f'{name}_inputs.npz',allow_pickle=False) as z:inputs={k:z[k] for k in z.files}
             with np.load(root/f'{name}_split.npz') as z:split={k:z[k] for k in z.files}
+            if not diagnostic_only:
+                keys = np.asarray(visible_signatures(inputs['params'], inputs['y_init']), dtype=object)
+                for role, bucket in model_keys.items():
+                    bucket.update(keys[split[role]])
             held=np.r_[split['validation'],split['test']]
-            self.forbidden.update(effective_signatures(inputs['params'][held],inputs['y_init'][held]))
+            self.forbidden.update(protected_keys(inputs['params'][held],inputs['y_init'][held]))
             roles=['test'] if name==pool or test_scope=='both' else []
             if name==pool or config.validation_scope=='both':roles.insert(0,'validation')
             if not roles:continue
@@ -73,6 +79,13 @@ class FrozenCohorts:
             if ref is None or file_sha256(ref['path'])!=ref['sha256']:raise ValueError('Need the frozen real reference')
             with np.load(ref['path'],allow_pickle=False) as z:self.reference={k:z[k] for k in z.files}
             ref=self.reference
+            model_keys['real'] = set(visible_signatures(ref['params'], ref['y_init']))
+            self.forbidden.update(model_keys['real'])
+            known = set()
+            for role, keys in model_keys.items():
+                if not known.isdisjoint(keys):
+                    raise ValueError(f'Frozen model inputs overlap another role at float32 precision: {role}')
+                known.update(keys)
             self.monitoring['real']=(PoolInputs(np.arange(len(ref['data'])),ref['params'],ref['y_init']),ref['data'])
 
     def evaluate(self,predictor,directory,round_index,count,*,plots=False,context=None):

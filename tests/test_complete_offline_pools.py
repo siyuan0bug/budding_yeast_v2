@@ -95,3 +95,21 @@ def test_resume_after_committed_chunk_and_interrupted_progress_file(tmp_path):
     with open_dataset(path) as z:
         assert len(z['data'])==8 and len(set(z['candidate_ids']))==8
         np.testing.assert_array_equal(z['sample_id'],np.arange(1,9))
+
+
+def test_matched51_design_and_reserve(spec, tmp_path):
+    from budding_yeast_v2.data.systems.budding.lhs import matched51_spec, design_location
+    from budding_yeast_v2.data.systems.budding.parameters import _defaults
+    restricted = matched51_spec(spec, 'test')
+    names = list(SPEC.param_names)
+    active = restricted['design_names']
+    assert len(active) == 51 and len(restricted['fixed_wt']) == 90
+    values, u = sample_design(restricted, names, 256, 42)
+    expected, v = sample_design(spec, active, 256, 42)
+    np.testing.assert_array_equal(v, u)
+    np.testing.assert_array_equal(values[:, [names.index(k) for k in active]], expected)
+    for k in restricted['fixed_wt']:
+        assert (values[:, names.index(k)] == _defaults[k]).all()
+    assert design_location(99999, 100000, 20000) == (0, 99999, 100000)
+    assert design_location(100000, 100000, 20000) == (1, 0, 20000)
+    assert design_location(120000, 100000, 20000) == (2, 0, 20000)

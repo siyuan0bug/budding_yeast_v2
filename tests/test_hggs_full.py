@@ -87,7 +87,8 @@ def test_gf_reveals_entire_coarse_set_and_recovers(tmp_path, monkeypatch, mode):
     with pytest.raises(ValueError, match='ledger changed'):
         full.prepare_gf(tmp_path, cfg, cohorts(), data, oracle, reference, 'cpu', 1, 40,
                         distance_mode='raw' if mode == 'zscore' else 'zscore')
-    assert len(first.forbidden) == 20 and len(first.initial_rows) == 10
+    assert sum(key.startswith('f32:') for key in first.forbidden) == 20
+    assert len(first.forbidden) == 40 and len(first.initial_rows) == 10
     assert set(result['coarse_source_ids']) == oracle.revealed
     assert set(initial) <= oracle.revealed and max(oracle.revealed) < 44
     monkeypatch.setattr(full, 'fit_round', lambda *a, **kw: pytest.fail('repeated pilot'))
@@ -199,9 +200,12 @@ def test_source_only_keeps_other_holdouts_forbidden(tmp_path, pool):
     pools = {n: make_pool(tmp_path / n, offset=i)[0] for i, n in enumerate(['lhs', 'mutation'])}
     cfg = config()
     root = prepare_protocol(pools, tmp_path / 'protocol', cfg)
-    both = FrozenCohorts(root, pool, cfg, diagnostic_only=True, test_scope='both')
-    source = FrozenCohorts(root, pool, cfg, diagnostic_only=True,
-                           test_scope=ContinualConfig().validate().test_scope)
+    both = FrozenCohorts(root, pool, cfg, diagnostic_only=True,
+                         test_scope=ContinualConfig().validate().test_scope)
+    source = FrozenCohorts(root, pool, cfg, diagnostic_only=True, test_scope='source')
+    assert len(both.validation) == 1
+    np.testing.assert_array_equal(both.validation[0][0].ids, source.validation[0][0].ids)
+    np.testing.assert_array_equal(both.monitoring['synth'][0].ids, source.monitoring['synth'][0].ids)
     assert [t[0] for t in source.tests] == [pool]
     assert len(both.tests) == 2 and both.forbidden == source.forbidden
     assert len(source.validation) == 1

@@ -23,6 +23,7 @@ class FrozenBuddingDomain:
         self.kind=kind;self.directory=Path(directory);self.directory.mkdir(parents=True,exist_ok=True)
         self.sources=source_hashes();self.forbidden=set(forbidden);self.seen=set(seen)
         self.next_index=int(next_index);self.counts=Counter()
+        self.pending_visible = {}
         spec=None;spec_hash=None
         if kind=='lhs':
             if lhs_config is None:raise ValueError('LHS generation requires its frozen --lhs-config')
@@ -30,7 +31,14 @@ class FrozenBuddingDomain:
             from budding_yeast_v2.data.systems.budding.distributions.ranges import RANGE_FINGERPRINT
             inventory=Path(lhs_config).parent/'inventory.json'
             run_config=Path(lhs_config).parent/'run_config.json'
-            if tuple(spec['positive_window_approved'])!=(.5,1.5):raise ValueError('LHS background window changed')
+            if spec.get('version') == 'lhs_matched_51_v1':
+                from budding_yeast_v2.data.systems.budding.parameters import PARAM_KEYS, _defaults
+                from budding_yeast_v2.data.systems.budding.catalog import TOUCH
+                names = [k for k in PARAM_KEYS if k in set.union(*TOUCH.values())]
+                if (spec['design_names'] != names or len(names) != 51 or
+                        spec['fixed_wt'] != {k:_defaults[k] for k in PARAM_KEYS if k not in names}):
+                    raise ValueError('Invalid LHS-51 coordinates')
+            elif tuple(spec['positive_window_approved'])!=(.5,1.5):raise ValueError('LHS background window changed')
             if inventory.exists():
                 valid_range=json.loads(inventory.read_text()).get('range_fingerprint')==RANGE_FINGERPRINT
             elif run_config.exists():
@@ -47,6 +55,7 @@ class FrozenBuddingDomain:
         if source_hashes()!=self.sources:raise RuntimeError('Canonical biology/generation sources changed during run')
 
     def bank(self,count,max_attempts=None):
+        self.pending_visible.clear()
         self.verify();candidates=[];signatures=[];vectors=[];local=set()
         limit=max_attempts or max(100,count*100)
         for _ in range(limit):
@@ -55,8 +64,15 @@ class FrozenBuddingDomain:
             proposed,rejection=self.proposals.propose(index)
             if proposed is None:self.counts[rejection]+=1;continue
             candidate,signature=proposed;signature=signature.hex()
-            if signature in self.forbidden:self.counts['holdout_collision']+=1;continue
-            if signature in self.seen or signature in local:self.counts['duplicate_proposal']+=1;continue
+            key = candidate.metadata['model_input_key']
+            if signature in self.forbidden or key in self.forbidden:
+                self.counts['holdout_collision'] += 1
+                continue
+            if not {signature, key}.isdisjoint(self.seen) or key in local or signature in local:
+                self.counts['duplicate_proposal'] += 1
+                continue
+            self.pending_visible[signature] = key
+            local.add(key)
             # Names and provenance only. Overrides, prepared ICs and solver are untouched.
             candidate=replace(candidate,name=f'Generated-{self.kind}-{index:09d}',
                               metadata=dict(candidate.metadata,generation_proposal_index=index,
@@ -71,8 +87,12 @@ class FrozenBuddingDomain:
         return candidates,signatures,view
 
     def consume(self,signature):
-        if signature in self.seen or signature in self.forbidden:raise ValueError('Duplicate/forbidden query')
-        self.seen.add(signature)
+        keys = {signature}
+        if signature in self.pending_visible:
+            keys.add(self.pending_visible.pop(signature))
+        if not keys.isdisjoint(self.seen) or not keys.isdisjoint(self.forbidden):
+            raise ValueError('Duplicate/forbidden query')
+        self.seen.update(keys)
 
     def state(self):
         return dict(next_index=self.next_index,seen=sorted(self.seen),counts=dict(self.counts),sources=self.sources)

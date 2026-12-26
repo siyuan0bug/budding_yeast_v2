@@ -17,7 +17,7 @@ import torch
 
 from budding_yeast_v2.data.dataset_archive import TrajectoryStore,atomic_json,file_sha256,fingerprint
 from ..baseline.ogas import OGASConfig
-from ..benchmark.protocol import BenchmarkConfig,child_seed,effective_signatures
+from ..benchmark.protocol import BenchmarkConfig,child_seed,protected_keys
 from ..benchmark.rounds import fit_round
 from ..benchmark.runner import experiment_lock,source_inventory
 from ..benchmark.reports import save_progress_reports
@@ -101,7 +101,7 @@ def run_online_generation(protocol,pool,method,output,*,device='cpu',workers=4,b
                     provenance=dict(role='normalization_initial_training_only',source_trajectories_copied=False))
         domain=FrozenBuddingDomain(pool,child_seed(cfg.seed,'generated_proposals'),directory/'_state/proposals',
             lhs_config=lhs_config,forbidden=cohorts.forbidden,
-            seen=effective_signatures(initial.params,initial.initial))
+            seen=protected_keys(initial.params,initial.initial))
         training=QueriedTraining(PoolInputs(np.arange(len(initial.ids)),initial.params,initial.initial),store.initial['data'])
         train_cfg=replace(cfg,budgets=(cfg.budgets[0],),epochs=(online.epochs,),warmup=(online.warmup,))
         context=dict(model=cfg.model,loss=cfg.loss,pool=pool,method=method,training_rows=cfg.budgets[-1],

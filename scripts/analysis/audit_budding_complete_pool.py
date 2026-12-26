@@ -20,11 +20,11 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[3]))
 from budding_yeast_v2.data.dataset_archive import file_sha256,open_dataset
 from budding_yeast_v2.data.systems.budding.offline_pool import ROW_FIELDS
 from budding_yeast_v2.data.systems.budding.catalog import first_mutation_conflict,require_mutation
-from budding_yeast_v2.data.systems.budding.lhs import mixture_atoms,mixture_cdf
+from budding_yeast_v2.data.systems.budding.lhs import mixture_atoms,mixture_cdf,design_location
 from budding_yeast_v2.data.systems.budding.parameters import get_default_params
 from budding_yeast_v2.data.systems.budding.pattern_groups import pattern_group_metadata
 from budding_yeast_v2.data.systems.budding.phenotypes import analyze_mass_pattern
-from budding_yeast_v2.data.systems.budding.real_mutants import effective_inputs,get_cached_real_params
+from budding_yeast_v2.data.systems.budding.real_mutants import effective_inputs,get_cached_real_params,visible_signatures,get_real_visible_keys
 from budding_yeast_v2.data.systems.budding.specification import BuddingSystem,SPEC
 
 
@@ -35,9 +35,14 @@ def write_csv(path,rows):
 
 def audit_lhs(directory,spec,names):
     rows=[];design_count=0
+    export = list(names)
+    names = spec.get('design_names', export)
     for path in sorted((directory/'designs').glob('design_*.npz')):
         with np.load(path,allow_pickle=False) as archive:
             values=archive['params'];seed=int(archive['design_seed']);latent_hash=str(archive['latent_design_sha256'])
+        for key, value in spec.get('fixed_wt', {}).items():
+            assert value == BuddingSystem().defaults()[key] and np.all(values[:, export.index(key)] == value)
+        values = values[:, [export.index(name) for name in names]]
         u=qmc.LatinHypercube(d=len(names),seed=seed).random(len(values))
         for source,target in [('init_CDH1T','init_CDH1'),('BUB2_active','init_BUB2')]:
             u[:,names.index(target)]=u[:,names.index(source)]
@@ -66,6 +71,7 @@ def audit(directory,output):
     for path,digest in config['source_hashes'].items():assert file_sha256(path)==digest,path
     kind=config['kind'];names=list(SPEC.param_names);defaults=BuddingSystem().defaults()
     default_vector=np.array([defaults[k] for k in names]);reals=get_cached_real_params(defaults)
+    visible=set();real_keys=get_real_visible_keys(defaults)
     digests={}
     for key in ROW_FIELDS:
         field=manifest['fields'][key];h=hashlib.sha256()
@@ -90,6 +96,9 @@ def audit(directory,output):
         for key in ['pattern_group_codes','pattern_group_labels','pattern_group_ids','observed_division_counts']:
             np.testing.assert_array_equal(block[key],calculated[key],err_msg=key)
         np.testing.assert_array_equal(block['pattern_labels'],[analyze_mass_pattern(y[0]) for y in data])
+        for key in visible_signatures(params,initial):
+            assert key not in visible and key not in real_keys
+            visible.add(key)
         vectors=[]
         for i in range(n):
             overrides=json.loads(str(block['overrides_json'][i]));meta=json.loads(str(block['candidate_metadata_json'][i]))
@@ -115,7 +124,7 @@ def audit(directory,output):
                 assert not pairs and not block['mutation_available'][i] and not block['mutation_pairs_available'][i]
                 assert block['levels'][i]==block['requested_levels'][i]==block['module_counts'][i]==-1
                 design_id=int(block['lhs_design_ids'][i]);row=int(block['lhs_design_rows'][i])
-                assert divmod(identity,config['count'])==(design_id,row)
+                assert design_location(identity,config['count'],config.get('reserve_rows'))[:2]==(design_id,row)
                 if design_id not in design_cache:
                     with np.load(directory/'designs'/f'design_{design_id:04d}.npz') as z:design_cache[design_id]=z['params']
                 np.testing.assert_array_equal(params[i],design_cache[design_id][row])
@@ -153,13 +162,13 @@ def audit(directory,output):
     if kind=='lhs':
         spec=json.loads((directory/'lhs_specification.json').read_text())
         rows,designs=audit_lhs(directory,spec,names);write_csv(output/'lhs_design_checks.csv',rows)
-        lhs_report=dict(designs=designs,coordinates_checked=len(rows)*config['count'],
+        lhs_report=dict(designs=designs,coordinates_checked=sum(r['count'] for r in rows),
             maximum_cdf_probability_violation=max(r['quantile_probability_violation'] for r in rows),
             latent_design_hashes_valid=True,all_univariate_strata_valid=True)
     size=sum(p.stat().st_size for p in directory.rglob('*') if p.is_file())
     summary=dict(audited_at=datetime.now(ZoneInfo('Asia/Shanghai')).isoformat(),pool=str(directory),kind=kind,
         rows=cursor,chunks=len(manifest['segments']),seed=config['seed'],status='passed',
-        all_chunk_and_field_hashes_valid=True,unique_effective_inputs=len(seen),real_collisions_in_saved_pool=0,
+        all_chunk_and_field_hashes_valid=True,unique_effective_inputs=len(seen),unique_float32_inputs=len(visible),real_collisions_in_saved_pool=0,
         actual_initials_and_labels_valid=True,pattern_groups=dict(groups),biological_and_level_counts=dict(counts),
         retained_rescued=retained_rescued,represented_module_sets=len(sets),
         raw_negative_samples=raw_negative_rows,stored_float32_negative_samples=negative_rows,

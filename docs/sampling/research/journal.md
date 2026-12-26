@@ -6,6 +6,18 @@
 
 ## 接手先读：当前快照
 
+- 2026-12-26 [LHS-51 正式划分](../LHS_MATCHED_51_REVIEW_2026-12-26.md)。建库质控通过，426 条跨域重合按 seed 继承角色，三组无跨用途精确重合。连续生成适配 49 坐标。30 项计划已准备，未启动训练。
+
+- 2026-12-26 12:59 正式启动 LHS-Matched-51 建库。[配置](/home/users/zsy/mydata/budding_yeast/offline_pools/lhs_matched_51_100000_seed42/run_config.json)与[日志](/home/users/zsy/mydata/budding_yeast/offline_pools/lhs_matched_51_100000_seed42.log)。tmux 会话 yeast_lhs51，10 个低优先级 CPU worker。16 条小库验证通过，正式库首块已提交。目标 100k，完整性与数值检查在生成后顺序执行。尚未冻结新划分，未启动训练。
+
+- 2026-12-26 [双签名检查与近重复审计](../LHS_MATCHED_51_REVIEW_2026-12-26.md)。历史 COMPASS 三个 seed 共 616 条训练输入与同 seed Mutation 验证或测试输入在 float32 下重合，保留供诊断，正式比较须重新采样训练。两个离线池及 34 项训练集与真实参考均无碰撞。现有四项 LHS 重新验收通过。LHS-51 仅做输入试划分，未重建数据库或启动训练。
+
+- 2026-12-26 [真实输入排除及合成域留出检查](../LHS_MATCHED_51_REVIEW_2026-12-26.md)。所有合成集合全局排除真实输入，同 seed 的训练候选与两域留出隔离。两个已有池、17 个运行目录的在线新增块及筛后 LHS-51 输入探针均未命中真实参考。未改业务逻辑。
+
+- 2026-12-26 [基线采样域复核](../LHS_MATCHED_51_REVIEW_2026-12-26.md)。剩余 26 个宽域任务暂停。输入检查中 107,325 个提案得到 100k 个去重且避开真实碰撞的输入，426 个签名与 Mutation 数据库重合。三个 seed 均可按原角色试划分。固定背景的提议待审阅。没有建库、运行 ODE、训练或变更现有协议。
+
+- 2026-12-26 首批四个 LHS seed 42 正式任务完成。连续训练与队列改为 test_scope=both，维持来源域验证选模。使用原验证最优权重及其训练统计，四项补评 mutation_test，Random-Mutation 和历史 COMPASS 各三个 seed 补齐 lhs_test 归一化指标。[三测试集汇总](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/cross_both_5647284/performance.csv) 与[写回清单](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/cross_both_5647284/manifest.json)分别记录 10 个主模型的 30 行结果及原件哈希。每个 seed 使用自己的留出划分。跨域结果不合并为总分。补评没有重新训练。
+
 - 2026-12-26 [正式十项复核与损失同步](../BASELINE_AUDIT_2026-12-26.md)。取代下方早期的 nRMSE 反馈约定。Breed 和 OGAS 在训练批次读取当前主损失的逐轨迹值，默认 rel_l2_safe。分别保留正向标准化偏差与历史缓冲，恢复和验收检查损失名。HGGS 的映射与 35k 标签单列。150 项 CPU 测试通过，30 条预览与原计划相符。未启动正式训练或真实求解。
 
 - 2026-12-26 [OGAS 与 Breed 来源复核](../BASELINE_AUDIT_2026-12-26.md)。SC24 作者仓库 32188219 固定 Melissa 5c06ee9a。保留本批 Breed 的 mixed_nrmse 版本。OGAS 连续模式采用 Melissa be91967 的加法 MLP、单位区间扩散和新抽参考样本，轮内分散 100 次更新。138 项 CPU 测试通过，未启动正式训练或调用真实 ODE。

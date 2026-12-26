@@ -2,6 +2,7 @@
 import csv
 import json
 import math
+import os
 from dataclasses import replace
 
 import numpy as np
@@ -24,10 +25,17 @@ SUFFIX = '' if CONFIG.loss == SPLIT_BASE.loss else '_' + profile(CONFIG)
 BATCH = RESULTS / ('batches/common_rounds_5k_30k_100plus100_lhs10' + SUFFIX)
 SHARED = RESULTS / ('shared/pool100k_5k_30k_100plus100' + SUFFIX)
 RUN_ROOT = RESULTS / 'protocol_5k_30k_100plus100'
+USE_LHS51 = os.getenv('BUDDING_LHS51') == '1'
+if USE_LHS51:
+    from budding_yeast_v2.scripts.launch.prepare_lhs51 import DEST, POOL
+    SHARED = DEST
+    LHS_SPEC = POOL/'lhs_specification.json'
+    RUN_ROOT = RUN_ROOT.with_name(RUN_ROOT.name + '_lhs51')
+    BATCH = BATCH.with_name(BATCH.name + '_lhs51')
 SCHEDULE = dict(epochs=200, acquisition_epochs=100, acquisition_rounds=10,
                 steps_per_epoch=235, warmup=10, lr_schedule='wsd',
                 candidate_window='disjoint_shard', generation_mode='continuous',
-                test_scope='source', step_mode='fixed', retrain_final=False)
+                test_scope='both', step_mode='fixed', retrain_final=False)
 SEEDS = (42, 123, 1024)
 LEGACY_FILES = (
     'config.json', 'train.log', 'loss.png', 'performance.csv',
@@ -41,6 +49,23 @@ LEGACY_FILES = (
 
 
 def prepare(seeds, lhs_spec):
+    if USE_LHS51:
+        from budding_yeast_v2.scripts.launch.prepare_lhs51 import ORIGINAL
+        for seed in seeds:
+            root = SHARED/f'seed_{seed}'
+            report = json.loads((root/'protocol.json').read_text())
+            if (report['parent_sha256'] != file_sha256(ORIGINAL/root.name/'protocol.json')
+                    or report['pools']['lhs']['sha256'] != file_sha256(POOL/'dataset.json')
+                    or any(file_sha256(root/k) != v for k,v in report['artifacts'].items())):
+                raise ValueError('Frozen LHS-51 protocol changed')
+            with np.load(root/'lhs_split.npz') as split:
+                order = split['random_order']
+                np.testing.assert_array_equal(split['initial'], order[:5000])
+                np.testing.assert_array_equal(np.load(root/'lhs_shards.npy'), order[5000:].reshape(10,8500))
+            if file_sha256(lhs_spec) != json.loads((POOL/'run_config.json').read_text())['lhs_spec_sha256']:
+                raise ValueError('Changed LHS-51 specification')
+        atomic_json(BATCH/'schedule.json', SCHEDULE)
+        return
     for seed in seeds:
         old = RESULTS/'shared/pool100k_rel_l2_safe'/f'seed_{seed}'/'configurations'/profile(SPLIT_BASE)
         previous = json.loads((old/'protocol.json').read_text())
@@ -174,6 +199,20 @@ def verify_performance(path, metrics):
                 raise ValueError(f"Missing or inconsistent {row['domain']} {key} in {path}")
 
 
+def verify_public_tests(directory, metrics):
+    summary = json.loads((directory/'eval/global_metrics_denorm.json').read_text())
+    domains = {'lhs_test': ('synth_test', 5000), 'mutation_test': ('cross_pool_test', 5000),
+               'real_mutants': ('real_mutants', 126)}
+    if set(metrics) != set(domains):
+        raise ValueError('Missing public test metrics')
+    for domain, (key, count) in domains.items():
+        data = summary.get(key, {})
+        if (data.get('count') != count or metrics[domain]['count'] != count
+                or (key != 'real_mutants' and data.get('source') != domain.removesuffix('_test'))
+                or normalized_columns(data.get('trajectory_metrics', {})) != normalized_columns(metrics[domain])):
+            raise ValueError(f'Invalid public test summary: {domain}')
+
+
 def verify_result(directory, method):
     compact = (directory/'completion.json').is_file()
     marker = 'completion.json' if compact else '_state/completion.json'
@@ -183,7 +222,8 @@ def verify_result(directory, method):
     formal = directory.parents[2].name == 'lhs'
     if formal:
         root = SHARED/directory.name
-        check_identity(directory, method, root, SCHEDULE, LHS_SPEC)
+        check_identity(directory, method, root, SCHEDULE, LHS_SPEC,
+                       backfill=report.get('cross_test_backfill'))
         required = set(expected_files(method)) - {'completion.json', 'train.log'}
         if not compact or not required.issubset(report['artifacts']):
             raise ValueError('Formal result lacks checksummed artifacts')
@@ -234,11 +274,13 @@ def verify_result(directory, method):
             raise ValueError(f'Missing log entry {token} in {directory}')
     with (directory/'performance.csv').open() as f:
         expected = {'real_mutants', config['pool'] + '_test'}
-        if config.get('continual', {}).get('test_scope', 'both') == 'both':
+        if formal or config.get('continual', {}).get('test_scope', 'both') == 'both':
             expected.update(('mutation_test', 'lhs_test'))
         if {r['domain'] for r in csv.DictReader(f)} != expected:
             raise ValueError('Missing evaluation domain')
-    if config.get('continual', {}).get('test_scope') == 'source':
+    if formal:
+        verify_public_tests(directory, report['stream_metrics'])
+    if formal or config.get('continual', {}).get('test_scope') == 'source':
         verify_performance(directory/'performance.csv', report['stream_metrics'])
     history = 'history.csv' if compact else 'stream/history.csv'
     with (directory/history).open() as f:

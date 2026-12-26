@@ -5,8 +5,9 @@ from dataclasses import asdict
 
 import numpy as np
 
-from budding_yeast_v2.data.dataset_archive import file_sha256
-from budding_yeast_v2.utils.sampling.benchmark.protocol import effective_signatures
+from budding_yeast_v2.data.dataset_archive import file_sha256, fingerprint
+from budding_yeast_v2.utils.sampling.benchmark.protocol import protected_keys
+from budding_yeast_v2.data.systems.budding.real_mutants import visible_signatures
 
 POOL_METHODS = ('random', 'topk', 'power', 'lcmd_ll', 'lev_ll', 'ntk_minvar_ll')
 GENERATED_METHODS = ('random_generate', 'breed', 'ogas_round', 'hggs_full_z')
@@ -14,13 +15,32 @@ GUIDED = {'breed': [0, 875] + [1750]*8, 'ogas_round': [0, 583, 1166] + [1750]*7}
 PREFIX, ADD, ROUNDS = 5000, 2500, 10
 
 
-def check_identity(directory, method, root, schedule, spec):
+def check_identity(directory, method, root, schedule, spec, *, backfill=None):
     from budding_yeast_v2.utils.sampling.continual.runner import ContinualConfig, continual_sources
 
     config = json.loads((directory/'config.json').read_text())
     protocol = json.loads((root/'protocol.json').read_text())
     seed = protocol['config']['seed']
     resolved = config['resolved']
+    sources = continual_sources()
+    archived = False
+    if backfill is not None:
+        # Only allow the four archived seed-42 jobs, and only under the audited
+        # source transition. Resume still requires exact source equality.
+        archived = (seed == 42 and method in ('random', 'ntk_minvar_ll', 'ogas_round', 'hggs_full_z')
+                    and fingerprint(config['sources']) == 'f0542c32da5632dd6d495bbb3450bfc3842050495ec7188f61652c6f681e1565'
+                    and fingerprint(sources) == 'a3c4cf64c839da5d5dd78c3f06324db20fedbe233bd73491f2a29bc31df13f2e')
+        from budding_yeast_v2.utils.sampling.continual import runner
+        path = runner.__file__
+        if (schedule.get('test_scope') != 'both' or backfill.get('test') != 'mutation_test'
+                or backfill.get('protocol') != protocol['fingerprint']
+                or backfill.get('split_sha256') != protocol['artifacts']['mutation_split.npz']
+                or backfill.get('sha256') != file_sha256(directory/'model/model.ckpt')
+                or sources.get(path) != '25c7e86e6b58b5d95c01916a5ecc37c5c8744341418d6faaeb59379f5e9433d5'):
+            raise ValueError('Invalid cross-test backfill')
+        sources = dict(sources)
+        sources[path] = '7e93a5c6854cbe2e0300fc1c9a854a73cb24eb46bbd4e5a16b7915f31c7b4e28'
+        schedule = dict(schedule, test_scope='source')
     if (resolved['total_optimizer_steps'] != 47000 or resolved['stage_steps_per_epoch'] != [235]*11
             or resolved['ensemble_members'] != (2 if method in ('power', 'topk') else 1)
             or resolved['generation_mode'] != ('continuous' if method in GENERATED_METHODS else None)
@@ -30,7 +50,7 @@ def check_identity(directory, method, root, schedule, spec):
             or config['normalization'] != 'initial_train_frozen'
             or config['training'] != protocol['config'] or config['protocol'] != protocol['fingerprint']
             or config['continual'] != asdict(ContinualConfig(**schedule).validate())
-            or config['lhs_config_sha256'] != file_sha256(spec) or config['sources'] != continual_sources()):
+            or config['lhs_config_sha256'] != file_sha256(spec) or (not archived and config['sources'] != sources)):
         raise ValueError(f'Stale source or configuration in {directory}')
     for name in ('lhs_split.npz', 'lhs_inputs.npz', 'mutation_split.npz', 'mutation_inputs.npz'):
         if file_sha256(root/name) != protocol['artifacts'][name]:
@@ -108,13 +128,13 @@ def _block(data, block, successes, slots, offset, method, signatures):
     source = 'data/' + block['path']
     with np.load(data/block['path'], allow_pickle=False) as archive:
         meta, overrides = archive['candidate_metadata_json'], archive['overrides_json']
-        inputs = effective_signatures(archive['params'], archive['y_init'])
-    if len(inputs) != len(successes) or block['rows'] != len(successes):
-        raise ValueError('Generated block row count mismatch')
+        inputs = protected_keys(archive['params'], archive['y_init'])
+    if len(inputs) != 2 * len(successes) or block['rows'] != len(successes):
+        raise ValueError('Generated block row count mismatch or duplicate input')
     before = len(signatures)
     signatures.update(inputs)
     if len(signatures) != before + len(inputs):
-        raise ValueError('Repeated effective input in generated block')
+        raise ValueError('Repeated or protected effective/float32 input in generated block')
     guided = 0
     for j, (raw, value, result) in enumerate(zip(meta, overrides, successes, strict=True)):
         item = next(slots, None)
@@ -245,10 +265,17 @@ def check_evidence(directory, method, root, protocol, report):
                 or labels['unique_labels_accessed'] != len(queries)
                 or sum(e['new_unique_labels'] for e in labels['events']) != len(queries)):
             raise ValueError('Wrong label access ledger')
+        with np.load(protocol['real_reference']['path'], allow_pickle=False) as ref:
+            signatures = set(visible_signatures(ref['params'], ref['y_init']))
+        for pool in protocol['pools']:
+            with np.load(root/f'{pool}_split.npz') as split, np.load(root/f'{pool}_inputs.npz') as inputs:
+                held = np.r_[split['validation'], split['test']]
+                signatures.update(protected_keys(inputs['params'][held], inputs['y_init'][held]))
         with np.load(root/'lhs_inputs.npz', allow_pickle=False) as inputs:
-            signatures = set(effective_signatures(inputs['params'][queries], inputs['y_init'][queries]))
-        if len(signatures) != len(queries):
-            raise ValueError('Repeated effective pool input')
+            selected = protected_keys(inputs['params'][queries], inputs['y_init'][queries])
+        if len(selected) != 2 * len(queries) or not signatures.isdisjoint(selected):
+            raise ValueError('Repeated or protected effective/float32 pool input')
+        signatures.update(selected)
         if generated:
             path = data/'training_source_10.json'
             manifest = json.loads(path.read_text())

@@ -6,6 +6,19 @@
 - **优化器与归一化**：单一主 FNO 模型（`width=192, n_blocks=4, modes=24, batch_size=128`）、`rel_l2_safe` 损失、冻结初始 5k 归一化统计量、继承权重与 AdamW；WSD 学习率（10 epoch warmup `5e-5 → 5e-4`、90 epoch 恒定、100 epoch cosine 退火至 `1e-5`）；每 epoch 固定 `235` 步（总计 `47,000` 步）。主评测加载第 `101–200` epoch 合成验证最优 checkpoint。
 - **零泄露底线**：选样、归一化与选模严禁接触 `real_mutants` 或 `synth_test` 标签。
 
+- 输入隔离采用 ODE 有效输入与归一化前 float32 参数及初值两种检查。真实参考全局排除，同 seed 两域留出共同保护。合成近重复仅审计。历史 COMPASS 三个 seed 有验证和测试重合，不进入正式对比。详见[审计与处置](LHS_MATCHED_51_REVIEW_2026-12-26.md#31-加入模型输入判重后的复核)。
+- 在仓库根目录、父目录已加入 PYTHONPATH 时，运行 `python scripts/maintenance/audit_sampling_overlap.py` 可从标准输出获取当前 5k 到 30k 协议的逐行 JSON。只读取输入和清单，不启动训练或求解。
+
+### LHS-Matched-51 正式划分与队列
+
+三个 seed 已冻结，目录为 `shared/pool100k_5k_30k_100plus100_lhs51`。在原启动命令前设置 `BUDDING_LHS51=1` 选择独立的新协议、配置、计划和结果目录。未设置时仍指向旧宽域。已完成 prepare，可用 `BUDDING_LHS51=1 python -m budding_yeast_v2.scripts.launch.run_common_rounds_gpu03 --dry-run` 预览。复查输入使用 `python scripts/maintenance/audit_sampling_overlap.py --lhs51`。冻结脚本 `scripts/launch/prepare_lhs51.py` 仅用于首次创建，拒绝覆盖。
+
+### LHS-Matched-51 单库生成
+
+从仓库目录执行 `POOL_WORKERS=10 nice -n 8 bash scripts/launch/prepare_budding_offline_pools.sh lhs51`。该模式只生成新库，使用 seed 42 和原版混合边际配置。主设计 100k，后续备用设计每块 20k。原有双库命令保持不变。已运行时请勿重复启动，若中断可在同一代码和配置下用相同命令续跑。
+
+输出位于 `$DATA_DIR/offline_pools/lhs_matched_51_100000_seed42/`，同级同名 `.log` 记录运行进度。先核对 `completion.json`，再查看 `validation/audit.json` 和 `validation/numerical_qc.json`。审计标记需要复核，脚本不会擅自裁剪或替换轨迹。完成验收前保留旧协议与数据库引用。
+
 ### 当前方法范围
 
 - 池选 6 项共用 `disjoint_shard`，每轮从 8,500 个互不重叠的候选中选择 2,500 个。入口为 `random`、`topk`、`power`、`lcmd_ll`、`lev_ll`、`ntk_minvar_ll`。
@@ -15,7 +28,7 @@
 
 ## 2. 启动入口与输出布局
 
-[批量入口](../../scripts/launch/run_common_rounds_gpu03.py) 读取已有 141 列 LHS-Matched 数据库和三个 seed 的冻结划分，调度上面十个方法，共 30 项。2026-12-26 已生成[批量计划](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100_lhs10/plan.json)并逐条通过 CLI 预览，未启动训练。
+[批量入口](../../scripts/launch/run_common_rounds_gpu03.py) 读取已有 141 列 LHS-Matched 数据库和三个 seed 的冻结划分，调度上面十个方法，共 30 项。2026-12-26 已生成[批量计划](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100_lhs10/plan.json)。首批 seed 42 的 Random、NTK-MinVar-LL、OGAS 和 HGGS-Full-Z 已完成，原训练配置留存，补评结果另记来源。
 
 在 budding_yeast_v2 根目录准备和检查计划。以下命令不训练、不调用 ODE。
 
@@ -54,7 +67,11 @@ PYTHON=/home/users/zsy/.conda/envs/neuralop/bin/python
 
 ## 4. HGGS 完整机制专项与 NTK 资源验证
 
-连续训练默认在来源域测试集和 real_mutants 上评测。如需同时评测两个合成域，在 --continual-config 指向的 JSON 中指定 `"test_scope": "both"`。
+连续训练和正式队列默认 `test_scope=both`。每个模型最终评测固定 126 株 real_mutants，以及同一 seed 的 mutation_test 和 lhs_test 各 5,000 条。两域的验证与测试输入继续禁止进入生成。训练期合成监控与选模仍仅使用来源域的相应队列，测试指标不参与选模。显式 `source` 仅供复查旧行为。
+
+输入编码及输出解码使用模型自身冻结的训练统计。每个测试集在物理尺度上按全体样本与时间步计算各通道标准差，近常数通道回退到 RMS，再回退到 1。按同一测试集、同一 seed 配对比较，分别报告三个队列，不计算合并总分。跨 seed 汇总以各次结果为单位，测试划分有重叠。
+
+`performance.csv` 和 `completion.json` 按域名保存三组结果。`eval/global_metrics_denorm.json` 中 `synth_test` 指来源域，`cross_pool_test` 指另一合成域，以 `source` 区分。逐样本 CSV 仍对应来源域与真实突变体。首批四项补评保留原 `config.json`，`cross_test_backfill` 记录所用权重及划分摘要。仅完整补评且通过来源校验的旧结果允许跳过，未完成任务不适用。
 
 专项首选 `hggs_full_z`，用训练侧 10k 粗池标准化 GF 距离。原始距离对照使用 `hggs_full`，两者断点独立。两版都要求冻结 LHS 配置和 continuous 模式。以下命令在项目父目录检查时程，不会训练或求解 ODE。
 

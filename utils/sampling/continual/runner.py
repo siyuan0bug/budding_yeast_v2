@@ -74,7 +74,7 @@ class ContinualConfig:
     lr_schedule: str = 'wsd'  # 'wsd' (120 stable + 80 cosine decay) or 'cosine'.
     ensemble_members: int | None = None  # Default None -> cfg.ensemble_members (= 2) for ensemble methods, else 1.
     workers: int = 2
-    test_scope: str = 'source'
+    test_scope: str = 'both'
     retrain_final: bool = False  # Optional cold-start 200-epoch retrain on final 10k cohort.
     candidate_window: str = 'persistent'  # 'persistent' (full 85k) or 'disjoint_shard' (10 x 8.5k per seed random_order).
     generation_mode: str = 'projected'  # 'projected' (legacy legal bank) or 'continuous' (pool-free Track 2 synthesis).

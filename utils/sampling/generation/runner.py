@@ -17,7 +17,7 @@ import torch
 from budding_yeast_v2.data.dataset_archive import TrajectoryStore,atomic_json,file_sha256,fingerprint
 from budding_yeast_v2.data.simulation_guards import bounded_ordered_map
 from budding_yeast_v2.data.systems.budding.offline_pool import simulate
-from ..benchmark.protocol import BenchmarkConfig,child_seed,effective_signatures
+from ..benchmark.protocol import BenchmarkConfig,child_seed,protected_keys
 from ..benchmark.runner import experiment_lock,source_inventory,_json_safe
 from ..benchmark.rounds import fit_round
 from ..benchmark.reports import save_progress_reports
@@ -222,7 +222,7 @@ def run_generation(protocol,pool,method,output,*,device='cpu',workers=4,bank_siz
                 generation_metadata=dict(method=method,workflow=settings['workflow'],configuration=fingerprint(settings)))
         if len(cohorts.initial_rows)!=cfg.budgets[0]:raise ValueError('Initial source cohort disagrees with budget')
         initial=cohorts.initial_inputs
-        seen=set(effective_signatures(initial.params,initial.initial))
+        seen=protected_keys(initial.params,initial.initial)
         domain_state={} if state is None else state['domain']
         domain=FrozenBuddingDomain(pool,child_seed(cfg.seed,'generated_proposals'),directory/'_state/proposals',
             lhs_config=lhs_config,forbidden=cohorts.forbidden,seen=domain_state.get('seen',seen),

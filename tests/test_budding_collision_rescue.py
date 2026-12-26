@@ -39,9 +39,12 @@ def test_alias_and_actual_initial_state_equivalence():
     # Redundant explicit initial values are not a distinct biological input.
     assert real_mutants.is_duplicate_real_mutant({'init_CLB2':.1469227},defaults)
     assert not real_mutants.is_duplicate_real_mutant({'init_CLB2':.5},defaults)
-    # A materially different event reset/ODE control must not be discarded.
+    # The timed control differs, but the network cannot observe the switch.
     _,special=real_mutants.REAL_MUTANTS['104']
-    assert not real_mutants.is_duplicate_real_mutant(dict(special,is_mutant_104=False),defaults)
+    ordinary = dict(special, is_mutant_104=False)
+    assert not real_mutants.inputs_close(real_mutants.effective_inputs(ordinary, defaults),
+                                        real_mutants.effective_inputs(special, defaults))
+    assert real_mutants.is_duplicate_real_mutant(ordinary, defaults)
 
 
 @pytest.mark.parametrize('profile',['mass','mutant_aware'])

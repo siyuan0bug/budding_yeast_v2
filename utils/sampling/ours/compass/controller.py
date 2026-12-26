@@ -1095,7 +1095,7 @@ class CompassController:
         pure_c, pure_s, pure_u = domain.make_candidates(domain.encode(p_pure_anc, rng=self.rng), tag='compass_pure_anchor')
         local_seen = set(pure_s)
         if len(pure_c) < n_pure_pick:
-            ec, es, eu = domain.sample_prior_candidates(n_pure_pick - len(pure_c) + 16, rng=self.rng, tag='compass_pure_anchor')
+            ec, es, eu = domain.sample_prior_candidates(n_pure_pick - len(pure_c) + 16, rng=self.rng, tag='compass_pure_anchor', extra_seen=local_seen)
             for ci, si, ui in zip(ec, es, eu):
                 if si not in local_seen:
                     local_seen.add(si)
@@ -1348,14 +1348,15 @@ class CompassController:
         chosen, sigs, tags = [], [], []
         while self.planned and len(chosen) < count:
             cand, sig, tag = self.planned.pop(0)
-            if sig in domain.seen or sig in domain.forbidden:
+            key = cand.metadata['model_input_key']
+            if sig in domain.seen or sig in domain.forbidden or key in domain.seen or key in domain.forbidden:
                 continue
             chosen.append(cand)
             sigs.append(sig)
             tags.append(tag)
         if len(chosen) < count:
             need = count - len(chosen)
-            local_seen = set(sigs)
+            local_seen = set(sigs) | {c.metadata["model_input_key"] for c in chosen}
             p_extra = self.manifold.sample_prior_params(need * 3, self.rng, balanced_context=True)
             u_extra = domain.encode(p_extra, rng=self.rng)
             ec, es, _ = domain.make_candidates(u_extra, tag='compass_refill', extra_seen=local_seen)
@@ -1367,7 +1368,7 @@ class CompassController:
                 tags.append('refill')
                 local_seen.add(si)
             if len(chosen) < count:
-                pc, ps, _ = domain.sample_prior_candidates(count - len(chosen), rng=self.rng, tag='compass_fallback')
+                pc, ps, _ = domain.sample_prior_candidates(count - len(chosen), rng=self.rng, tag='compass_fallback', extra_seen=local_seen)
                 for ci, si in zip(pc, ps):
                     chosen.append(ci)
                     sigs.append(si)

@@ -8,7 +8,7 @@ from budding_yeast_v2.data.dataset_archive import atomic_json, fingerprint
 from budding_yeast_v2.utils.evaluation.checkpoints import Predictor
 from budding_yeast_v2.utils.training.monitoring import evaluation_state
 from ..baseline.hggs_full import GeneticMGS, boundary_scores, gf_plan, residual_norms
-from ..benchmark.protocol import child_seed, effective_signatures
+from ..benchmark.protocol import child_seed, protected_keys
 from ..benchmark.rounds import fit_round
 from ..benchmark.runner import input_view
 from ..generation.hggs_stages import GFProvider, HGGSStages
@@ -88,7 +88,7 @@ def prepare_gf(directory, cfg, cohorts, inputs, oracle, reference, device, stage
             or rows[:budgets[0]].tolist() != result['boundary_ids']):
         raise ValueError('Full HGGS cohort or label ledger changed')
     # No fresh solver call may repeat a discarded GF row either.
-    cohorts.forbidden.update(effective_signatures(inputs['params'][coarse], inputs['y_init'][coarse]))
+    cohorts.forbidden.update(protected_keys(inputs['params'][coarse], inputs['y_init'][coarse]))
     cohorts.initial_rows = rows
     cohorts.initial_inputs = input_view(inputs, rows)
     return result

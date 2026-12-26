@@ -29,7 +29,7 @@ from ..baseline.hggs import HGGSConfig, MultigridGenetic
 from ..baseline.oed import BayesianOED, OEDConfig, temporal_informativeness
 from ..baseline.ogas import ConditionalOGAS, OGASConfig
 from ..baseline.regression import criterion_per_sample
-from ..benchmark.protocol import child_seed, effective_signatures
+from ..benchmark.protocol import child_seed, protected_keys
 from ..benchmark.runner import _json_safe
 from ..contracts import QueriedTraining
 from ..generation.async_queries import query_costs
@@ -241,7 +241,7 @@ class ContinuousPolicy:
                                    f'accepted {len(collected_c)}/{count}')
             # Fallback to prior draws only if degenerate space cannot produce more unique points.
             rem = count - len(collected_c)
-            pc, ps, _ = self.domain.sample_prior_candidates(rem, rng=self.rng, tag=f'{tag}_fallback')
+            pc, ps, _ = self.domain.sample_prior_candidates(rem, rng=self.rng, tag=f'{tag}_fallback', extra_seen=local_seen)
             collected_c.extend(pc)
             collected_s.extend(ps)
         return collected_c, collected_s
@@ -450,8 +450,15 @@ def _acquire_continuous(target, domain, store, policy, executor, directory, *,
             with resource_slot('scoring', f'pool-free continuous proposal ({policy.name})'):
                 chosen, sigs, diagnostics = policy.propose_chunk(batch_need)
 
-        for sig in sigs:
+        for candidate, sig in zip(chosen, sigs, strict=True):
+            # A persisted plan may be restored without its transient key lookup.
+            if 'model_input_key' in candidate.metadata:
+                domain.pending_visible[sig] = candidate.metadata['model_input_key']
             domain.consume(sig)
+        # Unselected proposal banks can be much larger than the training set.
+        # Saved plans retain their own keys for the next chunk or a restart.
+        if isinstance(domain, ContinuousBuddingDomain):
+            domain.pending_visible.clear()
         with (state_dir / 'ode_attempts.jsonl').open('a') as log:
             for candidate in chosen:
                 log.write(json.dumps(_json_safe(dict(
@@ -547,7 +554,7 @@ class GeneratedRounds:
                 initial_params=initial.params,
                 lhs_config=lhs_config,
                 forbidden=cohorts.forbidden,
-                seen=previous.get('seen', effective_signatures(initial.params, initial.initial)),
+                seen=previous.get('seen', protected_keys(initial.params, initial.initial)),
                 next_index=previous.get('next_index', 0),
             )
             policy_seed = child_seed(cfg.seed, 'generation_policy')
@@ -564,7 +571,7 @@ class GeneratedRounds:
             self.domain = FrozenBuddingDomain(
                 pool, child_seed(cfg.seed, 'generated_proposals'),
                 directory / '_state/proposals', lhs_config=lhs_config, forbidden=cohorts.forbidden,
-                seen=previous.get('seen', effective_signatures(initial.params, initial.initial)),
+                seen=previous.get('seen', protected_keys(initial.params, initial.initial)),
                 next_index=previous.get('next_index', 0),
             )
             self.policy = FrozenPolicy(
@@ -572,7 +579,7 @@ class GeneratedRounds:
                 child_seed(cfg.seed, 'generation_policy'), device, self.domain, self.bank_size,
             )
         if gf:
-            self.domain.seen.update(effective_signatures(self.store.initial['params'], self.store.initial['y_init']))
+            self.domain.seen.update(protected_keys(self.store.initial['params'], self.store.initial['y_init']))
             if hasattr(self.domain, 'prior_domain'):
                 self.domain.prior_domain.seen.update(self.domain.seen)
         if state:
@@ -623,7 +630,7 @@ class GeneratedRounds:
                 self.store.source.path, self.gf.rows, self.store.directory,
                 self.store.kind, self.store.seed, generation_metadata=self.store.generation_metadata,
             )
-            self.domain.seen.update(effective_signatures(self.store.initial['params'], self.store.initial['y_init']))
+            self.domain.seen.update(protected_keys(self.store.initial['params'], self.store.initial['y_init']))
             if hasattr(self.domain, 'prior_domain'):
                 self.domain.prior_domain.seen.update(self.domain.seen)
             return np.arange(previous, target), np.ones(target - previous), details

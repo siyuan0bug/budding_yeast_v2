@@ -1,5 +1,6 @@
 """Canonical MA real-mutant rules; the old MASS table is not imported."""
 import copy
+import hashlib
 from functools import lru_cache
 import numpy as np
 
@@ -165,11 +166,54 @@ def get_cached_real_params(p_wt_default):
 
 
 def is_duplicate_real_mutant(ovr_candidate, p_wt_default):
-    """Compare effective ODE/event inputs, with the established numeric tolerance."""
+    """Exclude either a near solver match or an indistinguishable model input."""
     candidate = effective_inputs(ovr_candidate, p_wt_default)
     reals = get_cached_real_params(p_wt_default)
-    return bool(np.any(np.all(np.abs(reals-candidate) <= 1e-8 + 1e-5*np.abs(reals), axis=1)))
+    return (bool(np.any(inputs_close(candidate, reals))) or
+            proposal_visible_key(ovr_candidate, p_wt_default, candidate) in get_real_visible_keys(p_wt_default))
+
 
 def real_tasks():
     return [(f"{mid}_{name}".replace(' ', '_'), copy.deepcopy(overrides))
             for mid, (name, overrides) in REAL_MUTANTS.items()]
+
+
+INPUT_RTOL = 1e-5
+INPUT_ATOL = 1e-8
+
+
+def inputs_close(candidate, reference):
+    """All coordinates must match. Reference is the protected side."""
+    return np.all(np.abs(candidate - reference) <= INPUT_ATOL + INPUT_RTOL * np.abs(reference), axis=-1)
+
+
+def visible_rows(params, initial):
+    """Raw model inputs before standardization, including the exported init aliases."""
+    with np.errstate(over='ignore'):
+        values = np.concatenate((params, initial), axis=-1, dtype='<f4')
+    if not np.isfinite(values).all():
+        raise ValueError('Nonfinite float32 model input')
+    values[values == 0] = 0  # signed zero is indistinguishable to the model
+    return values
+
+
+def visible_signatures(params, initial):
+    return ['f32:' + hashlib.sha256(row.tobytes()).hexdigest()
+            for row in np.atleast_2d(visible_rows(params, initial))]
+
+
+def proposal_visible_key(overrides, defaults, vector):
+    from .parameters import PARAM_KEYS, _defaults, get_default_params
+    params = [overrides.get(k, defaults.get(k, _defaults[k])) for k in PARAM_KEYS]
+    return visible_signatures(params, vector[len(get_default_params()):-2])[0]
+
+
+@lru_cache(maxsize=8)
+def _real_visible_keys(default_items):
+    defaults = dict(default_items)
+    return frozenset(proposal_visible_key(ovr, defaults, row)
+                     for (_, ovr), row in zip(REAL_MUTANTS.values(), _real_inputs(default_items)))
+
+
+def get_real_visible_keys(defaults):
+    return _real_visible_keys(tuple(sorted(defaults.items())))

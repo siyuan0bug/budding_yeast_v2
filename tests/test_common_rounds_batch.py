@@ -176,7 +176,7 @@ def test_lhs_queue_matches_protocol_and_routes(tmp_path, monkeypatch, capsys):
         assert row['unique_labels'] == (35000 if row['method'] == 'hggs_full_z' else 30000)
         assert row['main_updates'] == 47000
         assert '--lhs-config' in row['command']
-    assert queue.SCHEDULE['test_scope'] == 'source'
+    assert queue.SCHEDULE['test_scope'] == 'both'
     assert queue.SCHEDULE['generation_mode'] == 'continuous'
     assert queue.SCHEDULE['candidate_window'] == 'disjoint_shard'
 
@@ -299,3 +299,23 @@ def test_queue_tracks_child_and_stops_dispatch_on_guard_abort(tmp_path, monkeypa
     status = json.loads((tmp_path/'queue_status.json').read_text())
     assert status['tasks'][0]['status'] == 'interrupted'
     assert status['counts']['pending'] == 29
+
+
+def test_public_summary_requires_same_three_cohorts_and_scores(tmp_path):
+    from budding_yeast_v2.utils.evaluation.metrics import summarize
+    from budding_yeast_v2.utils.evaluation.reporting import save_global_metrics
+
+    target = np.arange(3 * 16 * 4, dtype=np.float32).reshape(3, 16, 4)
+    domains = ('lhs_test', 'mutation_test', 'real_mutants')
+    metrics = {name: dict(summarize(target+i, target), count=126 if i == 3 else 5000)
+               for i, name in enumerate(domains, 1)}
+    data = save_global_metrics(tmp_path/'eval', metrics, pool_name='lhs', round_index=0, training_rows=30000)
+    batch.verify_public_tests(tmp_path, metrics)
+    with pytest.raises(ValueError, match='Missing public'):
+        batch.verify_public_tests(tmp_path, {k: metrics[k] for k in domains[::2]})
+    cross = data['cross_pool_test']
+    for wrong in ({'source': 'lhs'}, {'count': 4999}, {'trajectory_metrics': {}}):
+        data['cross_pool_test'] = dict(cross, **wrong)
+        (tmp_path/'eval/global_metrics_denorm.json').write_text(json.dumps(data))
+        with pytest.raises(ValueError, match='mutation_test'):
+            batch.verify_public_tests(tmp_path, metrics)

@@ -28,9 +28,10 @@ from ...dataset_archive import FORMAT, _atomic_json, _array_digest, file_sha256
 from ...simulation_guards import bounded_ordered_map
 from .catalog import CATALOG_VERSION, touch_set
 from .distributions.ranges import RANGE_FINGERPRINT, GAL_MODES
-from .lhs import sample_design
+from .lhs import sample_design, matched51_spec, design_location
 from .quotas import enumerate_combinations
-from .real_mutants import effective_inputs, get_cached_real_params
+from .real_mutants import (effective_inputs, get_cached_real_params, get_real_visible_keys,
+                           inputs_close, proposal_visible_key)
 from .samplers.rescue import rescue_budding, parse_pairs
 from .specification import BuddingSystem, SPEC
 from .solver_policy import SOLVER_POLICY, RTOL, ATOL, RETRY_RTOL, RETRY_ATOL
@@ -64,6 +65,7 @@ class Proposals:
     def __init__(self,kind,seed,count,directory,lhs_spec):
         self.kind,self.seed,self.count,self.directory,self.lhs_spec=kind,seed,count,directory,lhs_spec
         self.backend=BuddingSystem();self.defaults=self.backend.defaults();self.reals=get_cached_real_params(self.defaults)
+        self.real_keys=get_real_visible_keys(self.defaults)
         self.design_id=-1;self.design=None
         if kind=='mutation':
             groups=defaultdict(list)
@@ -71,11 +73,17 @@ class Proposals:
             self.groups=[(modules,sorted(rows)) for modules,rows in sorted(groups.items())]
             if len(self.groups)!=1159:raise ValueError('Review changed module-combination policy')
 
-    def collides(self,vector):
-        return bool(np.any(np.all(np.abs(self.reals-vector)<=1e-8+1e-5*np.abs(self.reals),axis=1)))
+    def collides(self, vector, key=None):
+        if np.any(inputs_close(vector, self.reals)):
+            return True
+        if key is not None:
+            return key in self.real_keys
+        # Legacy callers only provide solver vectors. Ignore the hidden timed
+        # switch for a conservative float32 check on the shared coordinates.
+        return bool(np.any(np.all(self.reals[:, :-2].astype('f') == vector[:-2].astype('f'), axis=1)))
 
     def get_design(self,index):
-        design_id,row=divmod(index,self.count)
+        design_id,row,size=design_location(index,self.count,self.lhs_spec.get('reserve_rows'))
         if self.design_id!=design_id:
             path=self.directory/'designs'/f'design_{design_id:04d}.npz';path.parent.mkdir(exist_ok=True)
             if path.exists():
@@ -83,8 +91,9 @@ class Proposals:
                     if str(archive['config_sha256'])!=self.config_sha:raise ValueError('LHS design configuration changed')
                     self.design=archive['params']
             else:
-                stamp(f'Creating LHS probability design {design_id}: {self.count} rows, 141 coordinates')
-                self.design,coordinates=sample_design(self.lhs_spec,SPEC.param_names,self.count,
+                stamp(f'Creating LHS probability design {design_id}: {size} rows, '
+                      f'{len(self.lhs_spec.get("design_names", SPEC.param_names))} coordinates')
+                self.design,coordinates=sample_design(self.lhs_spec,SPEC.param_names,size,
                                                      stream_seed(self.seed,self.kind,design_id,11))
                 temporary=path.with_suffix('.tmp.npz')
                 np.savez_compressed(temporary,params=self.design,param_names=SPEC.param_names,
@@ -120,7 +129,8 @@ class Proposals:
         metadata.update(source_candidate_id=index,sampling_paradigm='mutation_random' if self.kind=='mutation' else 'lhs_mixed',
                         proposal_seed_entropy=entropy)
         vector=effective_inputs(overrides,self.defaults)
-        if self.collides(vector):
+        key=proposal_visible_key(overrides,self.defaults,vector)
+        if self.collides(vector,key):
             metadata['real_collision']=True
             if self.kind=='lhs':return None,'real_collision'
             for attempt in range(30):
@@ -129,9 +139,11 @@ class Proposals:
                     metadata=dict(metadata,description=description,pairs=parse_pairs(description))),'budding')
                 if checked is None:continue
                 trial=effective_inputs(proposed,self.defaults)
-                if not self.collides(trial):
+                key=proposal_visible_key(proposed,self.defaults,trial)
+                if not self.collides(trial,key):
                     overrides=proposed;vector=trial;metadata=dict(checked.metadata,rescued=True,rescue_attempts=attempt+1);break
             else:return None,'real_collision_exhausted'
+        metadata["model_input_key"]=key
         candidate=Candidate(index+1,name,overrides,level,metadata=metadata)
         if self.kind=='mutation':
             candidate=valid_candidate(candidate,'budding')
@@ -213,10 +225,11 @@ def publish_manifest(directory,chunks,report,config):
         segments=segments,sources=sources,fields=fields,provenance=dict(contract=CONTRACT,kind=config['kind'],seed=config['seed'])))
 
 
-def _generate_locked(kind,output,count=100000,seed=42,workers=24,block_size=256,lhs_config=None,resume=False,max_attempts_mult=30):
+def _generate_locked(kind,output,count=100000,seed=42,workers=24,block_size=256,lhs_config=None,resume=False,max_attempts_mult=30,lhs51=False):
     directory=Path(output).expanduser().resolve()
     directory.mkdir(parents=True,exist_ok=True);(directory/'chunks').mkdir(exist_ok=True)
     if kind not in ('mutation','lhs') or min(count,workers,block_size)<1 or seed<0:raise ValueError('Invalid generation settings')
+    if lhs51 and kind != 'lhs':raise ValueError('LHS-51 requires --kind lhs')
     lhs_spec=None;spec_sha=None
     if kind=='lhs':
         if lhs_config is None:raise ValueError('--lhs-config must name the reviewed mixed marginal JSON')
@@ -226,10 +239,15 @@ def _generate_locked(kind,output,count=100000,seed=42,workers=24,block_size=256,
         inventory=path.parent/'inventory.json'
         if not inventory.exists() or json.loads(inventory.read_text())['range_fingerprint']!=RANGE_FINGERPRINT:
             raise ValueError('LHS configuration uses obsolete mutation ranges')
+        if lhs51:
+            lhs_spec = matched51_spec(lhs_spec, spec_sha)
+            spec_sha = hashlib.sha256(json.dumps(lhs_spec, ensure_ascii=False, indent=2).encode()).hexdigest()
         existing_spec=directory/'lhs_specification.json'
         if existing_spec.exists() and json.loads(existing_spec.read_text())!=lhs_spec:
             raise ValueError('Existing run uses a different LHS specification')
         _atomic_json(existing_spec,lhs_spec)
+        if lhs51 and file_sha256(existing_spec) != spec_sha:
+            raise ValueError('LHS-51 archive configuration hash changed')
     config=dict(contract=CONTRACT,kind=kind,count=count,seed=seed,block_size=block_size,
         lhs_spec_sha256=spec_sha,catalog_version=CATALOG_VERSION,range_fingerprint=RANGE_FINGERPRINT,
         horizon=210.,steps=500,trajectory_dtype='float32',parameter_dtype='float64',
@@ -239,6 +257,10 @@ def _generate_locked(kind,output,count=100000,seed=42,workers=24,block_size=256,
         simulation_timeout_s=5.,candidate_pool_contains_real=False,
         solver_policy=SOLVER_POLICY,solver_rtol=RTOL,solver_atol=ATOL,
         retry_rtol=RETRY_RTOL,retry_atol=RETRY_ATOL,max_solver_attempts=2)
+    if lhs51:
+        config.update(domain='lhs_matched_51_v1',background_rule='WT', design_columns=51,
+                      independent_coordinates=49, reserve_rows=lhs_spec['reserve_rows'],
+                      parent_spec_sha256=lhs_spec['parent_sha256'])
     config['software_versions']=dict(python=sys.version.split()[0],numpy=np.__version__,scipy=scipy.__version__)
     config_hash=hashlib.sha256(json.dumps(config,sort_keys=True).encode()).hexdigest()
     existing_config=directory/'run_config.json'
@@ -247,7 +269,7 @@ def _generate_locked(kind,output,count=100000,seed=42,workers=24,block_size=256,
     _atomic_json(directory/'run_config.json',dict(config,workers=workers,config_sha256=config_hash))
     with closing(sqlite3.connect(directory/'progress.sqlite',timeout=30.)) as database:
         database.execute('PRAGMA journal_mode=WAL');database.execute('PRAGMA synchronous=FULL')
-        database.execute('CREATE TABLE IF NOT EXISTS seen (signature BLOB PRIMARY KEY)')
+        database.execute('CREATE TABLE IF NOT EXISTS seen (signature BLOB PRIMARY KEY, visible TEXT NOT NULL UNIQUE)')
         database.execute('CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT)');database.commit()
         previous=database.execute("SELECT value FROM metadata WHERE key='state'").fetchone()
         if previous:
@@ -281,7 +303,8 @@ def _generate_locked(kind,output,count=100000,seed=42,workers=24,block_size=256,
                     proposed,rejection=proposals.propose(index);counters['proposals']+=1
                     if proposed is None:counters[rejection]+=1;continue
                     candidate,signature=proposed
-                    inserted=database.execute('INSERT OR IGNORE INTO seen(signature) VALUES (?)',(signature,)).rowcount
+                    inserted=database.execute('INSERT OR IGNORE INTO seen(signature,visible) VALUES (?,?)',
+                                              (signature,candidate.metadata['model_input_key'])).rowcount
                     if not inserted:counters['duplicates']+=1;continue
                     if candidate.metadata.get('real_collision'):counters['real_collisions']+=1
                     if candidate.metadata.get('rescued'):counters['rescued']+=1
@@ -327,7 +350,7 @@ def _generate_locked(kind,output,count=100000,seed=42,workers=24,block_size=256,
         database.close();stamp(f'COMPLETE {directory / "dataset.json"}')
         return str(directory/'dataset.json')
 
-def generate(kind,output,count=100000,seed=42,workers=24,block_size=256,lhs_config=None,resume=False,max_attempts_mult=30):
+def generate(kind,output,count=100000,seed=42,workers=24,block_size=256,lhs_config=None,resume=False,max_attempts_mult=30,lhs51=False):
     directory=Path(output).expanduser().resolve()
     if directory.exists() and any(directory.iterdir()) and not resume:
         raise FileExistsError(f'Use a fresh output directory or --resume: {directory}')
@@ -335,7 +358,7 @@ def generate(kind,output,count=100000,seed=42,workers=24,block_size=256,lhs_conf
     with (directory/'.generation.lock').open('a') as lock:
         try:fcntl.flock(lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:raise RuntimeError(f'Another generator owns {directory}')
-        return _generate_locked(kind,output,count,seed,workers,block_size,lhs_config,resume,max_attempts_mult)
+        return _generate_locked(kind,output,count,seed,workers,block_size,lhs_config,resume,max_attempts_mult,lhs51)
 
 
 def main():
@@ -347,10 +370,11 @@ def main():
     parser.add_argument('--workers',type=int,default=24)
     parser.add_argument('--block-size',type=int,default=256)
     parser.add_argument('--lhs-config',type=Path)
+    parser.add_argument('--lhs-51',action='store_true',help='Use 51 active columns with the other 90 fixed at WT')
     parser.add_argument('--resume',action='store_true')
     parser.add_argument('--max-attempts-mult',type=int,default=30)
     args=parser.parse_args()
-    generate(args.kind,args.output,args.samples,args.seed,args.workers,args.block_size,args.lhs_config,args.resume,args.max_attempts_mult)
+    generate(args.kind,args.output,args.samples,args.seed,args.workers,args.block_size,args.lhs_config,args.resume,args.max_attempts_mult,args.lhs_51)
 
 
 if __name__=='__main__':main()
