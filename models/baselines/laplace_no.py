@@ -7,8 +7,8 @@ Adaptations for the unified task contract ``(B, V, 2, T) + (B, P) -> (B, V, T)``
 - Replaces the global hardcoded ``grid_x_train.cuda()`` with the query time grid
   passed in ``x[:, 0, 1, :]`` (uniform spacing required for FFT poles).
 - Runs FFT / complex pole-residue arithmetic in float32 (or float64) for BF16 safety.
-- Clamps the real part of ``weights_pole * t`` only against numerical overflow in
-  ``exp`` (non-finite protection) while preserving the exact pole-residue equation.
+- Legacy mode clamps the real part of ``weights_pole * t`` only against numerical overflow in
+  ``exp``.
 - Exposes ``return_features=True`` returning ``(out, latent)`` for sampling selectors.
 """
 import math
@@ -21,10 +21,11 @@ from .common import joint_condition_grid
 class PR(nn.Module):
     """Pole-Residue Laplace integral operator layer (Cao et al., 2023)."""
 
-    def __init__(self, in_channels, out_channels, modes):
+    def __init__(self, in_channels, out_channels, modes, *, paper=False):
         super().__init__()
         if in_channels < 1 or out_channels < 1 or modes < 1:
             raise ValueError("in_channels, out_channels, and modes must be positive")
+        self.paper = paper
         self.in_channels = in_channels
         self.out_channels = out_channels
         self.modes = modes
@@ -67,8 +68,9 @@ class PR(nn.Module):
         # Transient response via pole-residue exponential sum
         # Real part clamped at 20 for overflow safety when t scales up during training.
         exp_arg = torch.einsum("iok,z->iokz", poles, t_eval.to(cdtype))
-        exp_arg_real = exp_arg.real.clamp(min=-60.0, max=20.0)
-        term2 = torch.exp(torch.complex(exp_arg_real, exp_arg.imag))
+        if not self.paper:
+            exp_arg = torch.complex(exp_arg.real.clamp(min=-60.0, max=20.0), exp_arg.imag)
+        term2 = torch.exp(exp_arg)
         x2 = torch.einsum("bik,iokz->boz", output_residue2, term2).real / T
         return (x1 + x2).to(orig_dtype)
 
@@ -76,7 +78,7 @@ class PR(nn.Module):
 class LaplaceNO(nn.Module):
     """1D Laplace Neural Operator with concatenated full initial state and parameters."""
 
-    def __init__(self, num_vars=39, param_dim=141, width=32, modes=16, n_blocks=1):
+    def __init__(self, num_vars=39, param_dim=141, width=32, modes=16, n_blocks=1, paper=False):
         super().__init__()
         if width < 1 or modes < 1 or n_blocks < 1:
             raise ValueError("width, modes, and n_blocks must be positive")
@@ -85,16 +87,28 @@ class LaplaceNO(nn.Module):
         self.width = width
         self.modes = modes
         self.n_blocks = n_blocks
+        self.paper = paper
 
         self.fc0 = nn.Linear(num_vars + param_dim + 1, width)
-        self.convs = nn.ModuleList([PR(width, width, modes) for _ in range(n_blocks)])
+        self.convs = nn.ModuleList([PR(width, width, modes, paper=paper) for _ in range(n_blocks)])
         self.ws = nn.ModuleList([nn.Conv1d(width, width, 1) for _ in range(n_blocks)])
         self.fc1 = nn.Linear(width, 128)
         self.fc2 = nn.Linear(128, num_vars)
 
     def forward(self, x, params, return_features=False):
+        if self.paper:
+            # Rounding even the lift or the pre-sine readout can change the phase
+            # by several radians. Keep the entire path out of mixed precision.
+            with torch.autocast(device_type=x.device.type, enabled=False):
+                dtype = self.fc0.weight.dtype
+                return self._predict(x.to(dtype), params.to(dtype), return_features)
+        return self._predict(x, params, return_features)
+
+    def _predict(self, x, params, return_features):
         grid = joint_condition_grid(x, params, self.num_vars, self.param_dim, uniform=True)
         t_ref = x[0, 0, 1, :]
+        if self.paper and not torch.equal(x[:, 0, 1], t_ref.expand(x.size(0), -1)):
+            raise ValueError("Laplace NO requires a shared batch time grid")
         h = self.fc0(grid.transpose(1, 2)).permute(0, 2, 1)
         for i, (conv, w) in enumerate(zip(self.convs, self.ws)):
             h = conv(h, t_ref) + w(h)

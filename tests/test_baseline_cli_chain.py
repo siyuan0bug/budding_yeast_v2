@@ -1,5 +1,6 @@
 """Actual CLI parsers -> production constructors -> one-step fit -> checkpoint evaluation."""
 import argparse
+import os
 import ast
 import json
 from pathlib import Path
@@ -11,7 +12,7 @@ import pytest
 import torch
 import pytorch_lightning as pl
 
-from budding_yeast_v2.models.baselines import BASELINE_REGISTRY
+from budding_yeast_v2.models.baselines import BASELINE_REGISTRY, PAPER_V1
 from budding_yeast_v2.models.yeast_lit_module import MODEL_REGISTRY,YeastLitModule
 from budding_yeast_v2.utils.sampling.registry import CLI_STRATEGIES
 from budding_yeast_v2.data.yeast_datamodule import YeastDataModule
@@ -38,7 +39,7 @@ def train_parser():
     for node in source_main('train.py').body:
         if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='args' for t in node.targets):break
         statements.append(node)
-    ns=dict(argparse=argparse,torch=torch,MODEL_REGISTRY=MODEL_REGISTRY,CLI_STRATEGIES=CLI_STRATEGIES)
+    ns=dict(os=os,argparse=argparse,torch=torch,MODEL_REGISTRY=MODEL_REGISTRY,CLI_STRATEGIES=CLI_STRATEGIES)
     exec(compile(ast.Module(body=statements,type_ignores=[]),'actual_train_parser','exec'),ns)
     return ns['parser']
 
@@ -55,18 +56,32 @@ def dataset(tmp_path_factory):
     return path
 
 
-@pytest.mark.parametrize('name',sorted(BASELINE_REGISTRY))
-def test_cli_to_real_training_checkpoint_and_evaluation(name,dataset,tmp_path):
+@pytest.mark.parametrize('name,profile',
+    [(name, 'legacy') for name in sorted(BASELINE_REGISTRY)] +
+    [(name, 'paper_v1') for name in PAPER_V1])
+def test_cli_to_real_training_checkpoint_and_evaluation(name,profile,dataset,tmp_path):
+    from budding_yeast_v2.train import apply_baseline_profile, configure_paper_data
     loss='sc_sensitivity' if name=='sc_fno' else 'mse_only'
     argv=['--model',name,'--dataset_name',str(dataset),'--device','cpu','--width','8',
           '--n_blocks','2','--modes','4','--wavelet','db2','--wavelet_level','2',
           '--ode_method','rk4','--ode_rtol','0.002','--ode_atol','0.0002',
           '--sensitivity_weight','0.7','--loss_type',loss,'--max_epochs','1',
           '--warmup_epochs','0','--num_workers','0','--batch_size','2','--no_wandb']
-    args=train_parser().parse_args(argv)
+    if profile == 'paper_v1':
+        argv = ['--model',name,'--dataset_name',str(dataset),'--baseline_profile',profile,
+                '--max_epochs','1','--warmup_epochs','0','--device','cpu','--no_wandb']
+    parser = train_parser()
+    args = parser.parse_args(argv)
+    apply_baseline_profile(parser, args, argv)
     dm=YeastDataModule(dataset_path=str(dataset),num_workers=0,use_adj_matrix=False,
                       batch_size_synth=2,val_batch_size=2,norm_type=args.norm_type)
     dm.setup('fit')
+    if profile == 'paper_v1':
+        configure_paper_data(dm, args.seed)
+        assert [d.dataset for d in dm.val_dataloader()] == [dm.val_dataset_synth]
+        assert dm.train_dataloader().generator.initial_seed() == args.seed
+        assert args.loss_type == 'rel_l2_safe' and args.hparam_tag == profile
+        assert (args.width, args.n_blocks, args.modes) == PAPER_V1[name]
     if name=='sc_fno':
         sidecar=tmp_path/'sens.npz'
         np.savez(sidecar,dy_dp=np.zeros((*dm._raw_data.shape,1),dtype=np.float32),
@@ -79,17 +94,26 @@ def test_cli_to_real_training_checkpoint_and_evaluation(name,dataset,tmp_path):
     ns=dict(args=args,datamodule=dm,YeastLitModule=YeastLitModule)
     exec(compile(ast.Module(body=[factory],type_ignores=[]),'actual_train_factory','exec'),ns)
     model=ns['build_fresh_model']()
-    assert model.hparams.n_blocks==2 and model.hparams.seq_len==32
-    assert model.hparams.wavelet_level==2 and model.hparams.sensitivity_weight==.7
+    assert model.hparams.n_blocks==args.n_blocks and model.hparams.seq_len==32
+    assert model.hparams.wavelet_level==args.wavelet_level and model.hparams.sensitivity_weight==args.sensitivity_weight
     before={k:v.detach().clone() for k,v in model.model.named_parameters()}
+    from budding_yeast_v2.utils.training.runner import PaperUpdateCounter
+    counter = PaperUpdateCounter()
     trainer=pl.Trainer(accelerator='cpu',devices=1,fast_dev_run=True,precision='32-true',logger=False,
+        callbacks=[counter],
         enable_checkpointing=False,enable_model_summary=False,enable_progress_bar=False)
     trainer.fit(model,datamodule=dm)
+    if profile == 'paper_v1':
+        assert args.precision == '32-true'
+        assert counter.summary(trainer) == dict(global_step=1, optimizer_steps=1, positive_lr_steps=1)
+        assert 'val_loss_synth' in trainer.callback_metrics
+        assert not any(k.startswith('test_') for k in trainer.callback_metrics)
     assert any(not torch.equal(before[k],v) for k,v in model.model.named_parameters())
     path=tmp_path/f'{name}.ckpt';trainer.save_checkpoint(path)
     restored,hp=load_model_from_checkpoint(path,device='cpu')
-    assert hp['n_blocks']==2 and hp['seq_len']==32 and hp['wavelet_level']==2
-    assert hp['ode_method']=='rk4' and hp['ode_rtol']==.002 and hp['ode_atol']==.0002
+    assert hp['n_blocks']==args.n_blocks and hp['seq_len']==32 and hp['wavelet_level']==args.wavelet_level
+    assert hp['baseline_profile']==profile
+    assert (hp['ode_method'],hp['ode_rtol'],hp['ode_atol']) == (args.ode_method,args.ode_rtol,args.ode_atol)
     model.eval();x,p,_=next(iter(dm.val_dataloader()[0]))
     with torch.no_grad():torch.testing.assert_close(model(x,p),restored(x,p))
     assert 'constructor_contract_version' not in hp

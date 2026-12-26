@@ -12,8 +12,8 @@ Deep Operator Network (DeepONet)
 Biochemical Parameter Conditioning Mechanism:
 ---------------------------------------------
 - Conditioning Method: Branch-Trunk Dual-Network Inner Product (Chen & Chen 1995 Operator Theorem)
-- Mechanism: Branch net encodes biochemical kinetic parameters P into p_basis basis coefficients; Trunk net
-  encodes temporal coordinates and initial conditions Y0. Output is inner product: y(t) = sum(Branch_k * Trunk_k).
+- Mechanism: Branch net encodes biochemical kinetic parameters P and initial conditions Y0 into p_basis basis coefficients; Trunk net
+  encodes temporal coordinates. Output is inner product: y(t) = sum(Branch_k * Trunk_k).
 - Biological Rationale: Decouples time trajectory basis functions from mutant-specific parameter amplitude weights.
 """
 
@@ -29,7 +29,7 @@ class DeepONet(nn.Module):
     - Trunk Network: Learns continuous time-domain basis functions over the time grid t in [0, 1].
     - Output: One-shot tensor contraction producing the entire (B, 39, 500) trajectory.
     """
-    def __init__(self, num_vars=39, param_dim=141, p_basis=128, hidden_dim=256, n_blocks=3):
+    def __init__(self, num_vars=39, param_dim=141, p_basis=128, hidden_dim=256, n_blocks=3, paper=False):
         super().__init__()
         self.num_vars = num_vars
         self.p_basis = p_basis
@@ -44,6 +44,8 @@ class DeepONet(nn.Module):
             return nn.Sequential(*layers, nn.Linear(hidden_dim, output_dim))
         self.branch_net = dense(param_dim + num_vars, num_vars * p_basis)
         self.trunk_net = dense(1, p_basis)
+        if paper:
+            self.trunk_net.append(nn.GELU())
 
         # Learnable per-variable bias
         self.bias = nn.Parameter(torch.zeros(num_vars))

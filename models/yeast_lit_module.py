@@ -211,8 +211,16 @@ class YeastLitModule(pl.LightningModule):
         min_lr=1e-6,
         lr_schedule='cosine',
         stable_epochs=0,
+        baseline_profile='legacy',
     ):
         super().__init__()
+        if baseline_profile == 'paper_v1':
+            from budding_yeast_v2.models.baselines import paper_dimensions
+            width, n_blocks, modes = paper_dimensions(model_name, width)
+            if rollout_type != 'one_time' or loss_type != 'rel_l2_safe':
+                raise ValueError('paper_v1 requires one_time and rel_l2_safe')
+        elif baseline_profile != 'legacy':
+            raise ValueError(f'Unknown baseline profile {baseline_profile}')
         self.save_hyperparameters()
         self.system_id=system_id or ('fission' if (num_vars,param_dim)==(16,58) else 'budding')
         if system_id is not None or (num_vars,param_dim) in ((16,58),(39,141)):
@@ -249,7 +257,8 @@ class YeastLitModule(pl.LightningModule):
             self.model = build_baseline(model_name, num_vars=num_vars, param_dim=param_dim,
                 width=width, n_blocks=n_blocks, modes=modes, wavelet=wavelet,
                 seq_len=seq_len, level=wavelet_level,
-                ode_method=ode_method, ode_rtol=ode_rtol, ode_atol=ode_atol)
+                ode_method=ode_method, ode_rtol=ode_rtol, ode_atol=ode_atol,
+                baseline_profile=baseline_profile)
         elif model_name == 'ultimate_fno':
             self.model = ModelClass(causal_matrix=causal_matrix, param_dim=param_dim, modes=modes)
         elif model_name == 'cross_fno':
@@ -869,7 +878,7 @@ class YeastLitModule(pl.LightningModule):
 
         def lr_lambda(epoch):
             if epoch < warmup_epochs:
-                if lr_schedule == 'wsd':
+                if lr_schedule == 'wsd' or self.hparams.baseline_profile == 'paper_v1':
                     return (epoch + 1) / warmup_epochs
                 return epoch / max(warmup_epochs, 1)
             if lr_schedule == 'wsd' and epoch < decay_start:

@@ -9,9 +9,15 @@ export PYTHONPATH=$(pwd)/..:$PYTHONPATH
 export PYTHONUNBUFFERED=1
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 PYTHON_BIN="/home/users/zsy/.conda/envs/neuralop/bin/python"
-export WANDB_API_KEY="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"  
-
-# export WANDB_API_KEY if needed
+# Dedicated fixed-profile comparison. A preview never enters the legacy queue.
+if [[ "${1:-}" == "--paper-v1" ]]; then
+    shift
+    exec "$PYTHON_BIN" scripts/launch/paper_baselines.py "$@"
+fi
+if (( $# )); then
+    echo "Usage: bash run_pipeline.sh [--paper-v1 --dataset PATH ...]" >&2
+    exit 2
+fi
 
 # ==========================================
 # 全局开关：设为 1 启用 W&B 离线模式（日志保存在本地 wandb/ 目录，不联网）
@@ -430,7 +436,11 @@ for SEED in "${SEEDS[@]}"; do
             continue
         fi
 
-        read -r MODEL LOSS_TYPE USE_ADJ DATASET MODES WIDTH BATCH_SIZE EPOCHS AL_STRATEGY LR WARMUP AL_NUM_ADD AL_PERTURBATION AL_MAE_THRESHOLD ROLLOUT_TYPE GPU_ID <<< "$EXP_TRIM"
+        read -r MODEL LOSS_TYPE USE_ADJ DATASET MODES WIDTH BATCH_SIZE EPOCHS AL_STRATEGY LR WARMUP AL_NUM_ADD AL_PERTURBATION AL_MAE_THRESHOLD ROLLOUT_TYPE GPU_ID EXTRA_MODEL_ARGS <<< "$EXP_TRIM"
+        if [[ "$EXP_TRIM" == *"paper_v1"* ]]; then
+            echo "Use run_pipeline.sh --paper-v1 for formal comparisons" >&2
+            exit 2
+        fi
         GPU_ID=${GPU_ID:-0}
 
         if [ -z "${GPU_TASK_COUNT[$GPU_ID]}" ]; then
@@ -601,7 +611,11 @@ run_single_task() {
 
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] 🚀 [GPU $gpu | 任务 $task_idx/$total_for_gpu] 启动: $RUN_NAME -> 目录: $EXP_DIR"
 
-    echo "===========================================================" > "$LOG_FILE" 2>&1
+    if [[ -e "$EXP_DIR/config.json" ]] || compgen -G "$CKPT_DIR/*.ckpt" >/dev/null ||
+       ! (set -o noclobber; echo "===========================================================" > "$LOG_FILE"); then
+        echo "Refusing to overwrite existing run: $EXP_DIR" >&2
+        return 1
+    fi
     echo "[$(date '+%Y-%m-%d %H:%M:%S')] 开始训练 (GPU=$gpu | 任务 $task_idx/$total_for_gpu): $RUN_NAME" >> "$LOG_FILE" 2>&1
     echo "===========================================================" >> "$LOG_FILE" 2>&1
 
@@ -610,10 +624,6 @@ run_single_task() {
 
     # 步骤 A: 训练
     if [ "$SKIP_TRAIN" = "0" ]; then
-        if [ -d "$CKPT_DIR" ]; then
-            rm -f "${CKPT_DIR}"/*.ckpt
-            echo "🧹 训练前已清理旧 checkpoint: ${CKPT_DIR}/*.ckpt" >> "$LOG_FILE" 2>&1
-        fi
         CUDA_VISIBLE_DEVICES=$gpu $PYTHON_BIN train.py \
             --model $MODEL \
             --wavelet haar \
@@ -639,42 +649,6 @@ run_single_task() {
             "${MODEL_ARGS[@]}" $WANDB_FLAG >> "$LOG_FILE" 2>&1
 
         local TRAIN_EXIT=$?
-        # 自适应 OOM 容错重试: 若遇到显存不足 (CUDA OOM 或 SIGKILL=137)，自动将 BatchSize 减半重试一次
-        if [ $TRAIN_EXIT -ne 0 ]; then
-            if grep -qi "out of memory" "$LOG_FILE" 2>/dev/null || [ $TRAIN_EXIT -eq 137 ]; then
-                local FALLBACK_BS=$((BATCH_SIZE / 2))
-                echo "⚠️ [GPU $gpu | 任务 $task_idx/$total_for_gpu] 检测到显存溢出 (OOM)，自动自适应降级 BatchSize: $BATCH_SIZE -> $FALLBACK_BS 重试训练..." >> "$LOG_FILE" 2>&1
-                echo "[$(date '+%Y-%m-%d %H:%M:%S')] 🔄 [GPU $gpu | 任务 $task_idx/$total_for_gpu] OOM 自适应降级重试: $RUN_NAME (BS: $BATCH_SIZE -> $FALLBACK_BS)"
-                if [ -d "$CKPT_DIR" ]; then
-                    rm -f "${CKPT_DIR}"/*.ckpt
-                fi
-                CUDA_VISIBLE_DEVICES=$gpu $PYTHON_BIN train.py \
-                    --model $MODEL \
-                    --wavelet haar \
-                    --loss_type $LOSS_TYPE \
-                    --dataset_name "$DATASET" \
-                    --modes $MODES \
-                    --width $WIDTH \
-                    --batch_size $FALLBACK_BS \
-                    --max_epochs $EPOCHS \
-                    --seed $SEED \
-                    --name $RUN_NAME \
-                    --lr $LR \
-                    --warmup_epochs $WARMUP \
-                    --num_workers 4 \
-                    --val_batch_size $FALLBACK_BS \
-                    --devices 1 \
-                    $AL_PARAMS \
-                    $ADJ_PARAM \
-                    $PINN_PARAMS \
-                    --rollout_type $ROLLOUT_TYPE \
-                    --norm_type $NORM_TYPE \
-                    $DIR_PARAMS \
-                    "${MODEL_ARGS[@]}" $WANDB_FLAG >> "$LOG_FILE" 2>&1
-                TRAIN_EXIT=$?
-            fi
-        fi
-
         if [ $TRAIN_EXIT -ne 0 ]; then
             echo "❌ [GPU $gpu | 任务 $task_idx/$total_for_gpu] 训练异常退出 (exit=$TRAIN_EXIT), 自动跳过评估并保留日志，继续执行下一任务" >> "$LOG_FILE" 2>&1
             echo "[$(date '+%Y-%m-%d %H:%M:%S')] ❌ [GPU $gpu | 任务 $task_idx/$total_for_gpu] 训练失败: $RUN_NAME (exit=$TRAIN_EXIT, 详细见 $LOG_FILE)，自动调度下一个任务"

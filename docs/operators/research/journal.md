@@ -5,13 +5,13 @@
 
 ---
 
-## 首页快照（2026-12-09）
+## 首页快照（2026-12-27）
 
 | 项目 | 当前事实 |
 | :--- | :--- |
-| **最新完成阶段** | **`M03`**（2026-10-30 跨模型坏例诊断 + `biom_refiner_marker_closure` 冻结消融与代码验证 + **ICHFO** 完整设计提案） |
-| **当前状态** | 路线一采样算法（`COMPASS-Clean 8.5k`）已基本收官；路线二神经算子处于**重新启动正式多协议基准与新架构迭代（`M04+`）前的起跑线** |
-| **在役标准基线** | `models/baselines/` **18 个**严格无魔改标准实现（`mlp, resnet, unet, kan, transformer, mamba, deeponet, fno, wno, mwt, gnot, transolver, lno, neural_ode, sc_fno, bregman_fno, lamo, konode`），`371 passed` 回归验证通过 |
+| **最新完成阶段** | M04 九项基线复现、精度整改和合成输入验证 |
+| **当前状态** | 正式多种子对照尚未启动。数据与运行资源待冻结。 |
+| **在役标准基线** | 共 26 个注册入口，M04 使用[九项固定配置](../notes/PAPER_V1.md)。原十项清单保留为历史候选。 |
 | **在役原创算子库** | `models/ours/` 保留 30+ 前期生物/图/多尺度/事件算子源码（`BioRefiner` 谱系、`HANO`、`BioMassActionRefiner`、`biom_refiner_marker_closure`、异构图算子族等）及统一源码图契约 |
 | **活跃训练任务** | 无（`active_research = null`） |
 | **下一步起点（`M04` 候选）** | 在统一新协议（`offline_pools/` + `rel_l2_safe` + 三种子 `42/123/1024` + 双测试集 `bVRMSE/MSE/MAE/Corr`）下重建可信多架构基线对照，并验证新算子核心假设 |
@@ -23,6 +23,7 @@
 | **M01** | 2026-09 ~ 10-18 | 第一代生物/图/多尺度神经算子谱系、IC/WT 契约修复与源码图统一 | 已归档（设计保留） | [模型全景快照](../notes/GUIDE_SNAPSHOT_1_ARCHITECTURE_AND_MODELS.md)、[酵母图来源契约](../notes/YEAST_GRAPH_SOURCE_CONTRACT_2026-10-18.md) |
 | **M02** | 2026-10-19 ~ 10-21 | 六关系/27 模块图修复、18 标准基线重构与 Fission 接口对齐 | 已完成并验证（`371 passed`） | [关系图修复](../notes/GRAPH_RELATION_MODULE_FIX_2026-10-19.md)、[基线选型审计](../notes/BASELINE_SELECTION_AUDIT.md)、[OperatorFree 基线](../notes/OPERATORFREE_BASELINES_2026-10-21.md) |
 | **M03** | 2026-10-30 | 54 配置跨模型审计、20 坏例机制剖析、`marker_closure` 消融与 ICHFO 架构设计 | 诊断与消融代码完成；**未正式重训** | [坏例与 ICHFO 完整设计](../notes/OPERATOR_DESIGN_AND_BADCASES_2026-10-30.md)、[证据清单](evidence_manifest.json) |
+| **M04** | 2026-12-26 ~ 12-27 | 九项算子基线复现与精度整改 | 合成检查通过，未正式重训 | [配置与验收](../notes/PAPER_V1.md) |
 
 ---
 
@@ -95,8 +96,24 @@
 
 ---
 
-## 下一步起跑线（`M04` 候选议题，待用户确认后启动）
+## M04 九项架构复现整改（2026-12-26）
+
+用户确认九项规模后，增加 [paper_v1 固定配置和验收说明](../notes/PAPER_V1.md)。FEDONet 注册，DeepONet、hpFNOx、Laplace NO、SAOT、CoEvol-NO 按所选版本适配，MLP、FNO、Transolver 沿用核心。历史检查点默认 legacy。21 份来源哈希与作者数值核对通过，19 项严格验收测试包含在 140 项定向回归中。人工数据 CPU 单步用于功能检查。尚无正式训练、多种子排名或 GPU 可行性结论。
+
+### M04 精度整改与验收（2026-12-27）
+
+同输入同目标复查发现，旧版 Laplace NO 的三组 CPU BF16 输出相对差为 1.29–1.55。正式协议改用统一 FP32 和正学习率预热，保留作者 PR 行为，Laplace 整网额外关闭 autocast。新增原始 CoEvol 读出、初始化和首谱层耦合对照。27 项专项测试及作者数值核查通过。GPU 2 获准仅验证合成输入，单进程限显存，九项 batch 32 均完成前向反向。三种子 Laplace 输出相对差均为 0。详见[协议、验收边界与显存记录](../notes/PAPER_V1.md)。未修改原创架构或发起正式实验。
+
+## M04 2026-12-27 LHS51 训练预算对齐
+
+采用 `paper_v1_lhs51_wsd_amp`，九类十配置，FNO-192 主对照和 FNO-48 容量对照，GPU BF16 mixed，Laplace NO 整网 FP32。固定 30k 每轮随机补 80 个抽取位置，batch 128，200 轮 47000 次更新。与四份 LHS51 日志逐轮核对 WSD，最大绝对差 0。WSD 与 cosine 的性能差异未测试。GPU 2 限额 16 GiB，十配置各完成两次合成 AdamW 更新，hpFNOx 分配峰值最高 9473.7 MiB。151 项回归和作者对照通过。30 个任务仅预览。详见[当前协议](../notes/PAPER_V1.md)，检查记录在 scratch/m04_lhs51/。未启动正式训练。
+
+## M04 2026-12-27 跨架构采样暂缓
+
+当前优先开展采样算法创新。独立训练基线已完成合成验收，[跨架构接口审计和 P0–P2 待办](../notes/SAMPLING_COMPATIBILITY.md)留待后续处理。本次仅记录，不启动整改或实验。
+
+## M04 后续实验待确认
 
 1. **对齐两条路线的公共基准**：路线一已冻结 `offline_pools/`（`mutation` / `lhs` 100k）、`rel_l2_safe` 损失、`bVRMSE / MSE / MAE / Corr` 指标体系，并拥有高质量 `COMPASS-Clean 8.5k` 30k 训练集。下一步可先明确路线二的**核心科研问题与黑箱/机理定位**（例如：通用刚性/混合动力学黑箱算子 vs 生物机理混合算子 ICHFO）。
-2. **重建可信 3 种子基准表（`M04`）**：在统一 `rel_l2_safe` + 固定 30k（或 100k）数据 + 三种子 `42/123/1024` 下，先跑通代表性标准基线（如 `fno`, `wno`, `mwt`, `unet`, `deeponet`, `transolver`, `konode`）与 `biom_refiner_plus` / `biom_refiner_marker_closure`，建立无混杂的算子线主榜。
+2. **重建可信 3 种子基准表（`M04`）**：在统一 `rel_l2_safe` + 固定 30k（或 100k）数据 + 三种子 `42/123/1024` 下，先跑通代表性标准基线（见九项 paper_v1）与 `biom_refiner_plus` / `biom_refiner_marker_closure`，建立无混杂的算子线主榜。
 3. **分步消融新算子**：每次只加一个核心模块并对照参数量、双测试集客观指标（含尾部 Worst-20）与推理耗时。

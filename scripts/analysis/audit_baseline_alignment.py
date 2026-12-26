@@ -5,6 +5,9 @@ Run --require-ready to prevent a pending/legacy entry entering a paper run list.
 """
 import argparse
 import hashlib
+import os
+import subprocess
+import sys
 import json
 from pathlib import Path
 
@@ -19,6 +22,7 @@ SELECTION = [
     ('Efficient-KAN','kan','standard_task_adaptation','models/baselines/kan.py','Pinned efficient-kan B-spline core, pointwise full-state/parameter/time regression.'),
     ('Transformer','transformer','standard_task_adaptation','models/baselines/transformer.py','Tau_BNO per-token encoder, RMSNorm and sinusoidal positions; full conditions at every time.'),
     ('Mamba-1','mamba','standard_task_adaptation','models/baselines/mamba.py','Tau_BNO regressor with pinned official Mamba-1 initialization and selective scan; reference PyTorch backend without compiled extension.'),
+    ('FEDONet','fedonet','standard_task_adaptation','models/baselines/fedonet.py','Fixed Gaussian Fourier time embedding and shared trunk.'),
     ('DeepONet','deeponet','standard_task_adaptation','models/baselines/deeponet.py','Branch/trunk with full initial state and parameters.'),
     ('FNO','fno','standard_task_adaptation','models/baselines/fno.py','1D temporal spectral/pointwise operator.'),
     ('WNO','wno','standard_task_adaptation','models/baselines/wno.py','Coarsest low/detail position-dependent kernels; ptwt backend.'),
@@ -41,25 +45,25 @@ SELECTION = [
 ]
 
 SOURCES = [
-    'baselines/Tau_BNO-main/models/OperatorFree/KAN.py',
-    'baselines/Tau_BNO-main/models/OperatorFree/TransformerBackbone.py',
-    'baselines/Tau_BNO-main/models/OperatorFree/MambaBackbone.py',
-    'baselines/Tau_BNO-main/models/OperatorFree/NN.py',
-    'baselines/Tau_BNO-main/models/OperatorFree/layers.py',
-    'baselines/RealPDEBench/realpdebench/model/fno.py',
-    'baselines/RealPDEBench/realpdebench/model/MWT_libs/models.py',
-    'baselines/Tau_BNO-main/models/WNO/wno.py',
-    'baselines/Tau_BNO-main/models/WNO/wavelet_convolution.py',
-    'baselines/Tau_BNO-main/models/MWNO/models.py',
-    'baselines/Tau_BNO-main/models/MWNO/utils.py',
-    'baselines/GNOT/models/mmgpt.py',
-    'baselines/transolver/Physics_Attention.py',
-    'baselines/LatentNeuralOperator/LNO-PyTorch/ForwardProblem/module/model.py',
-    'baselines/bregmano/neuraloperator/neuralop/layers/fno_block.py',
-    'baselines/LaMO/model/Latent_SSM_unshared.py',
-    'baselines/LaMO/model/mamba_2D_v2.py',
-    'baselines/KoNODE/main.py',
-    'baselines/SC_Neural_Operators/AMBehroozi-SC_Neural_Operators-3423864/fno_ode /ODEs/ODE1/ode_FNO_IG_EQ_auto_loss.ipynb',
+    'baselines/neural_model/Tau_BNO-main/models/OperatorFree/KAN.py',
+    'baselines/neural_model/Tau_BNO-main/models/OperatorFree/TransformerBackbone.py',
+    'baselines/neural_model/Tau_BNO-main/models/OperatorFree/MambaBackbone.py',
+    'baselines/neural_model/Tau_BNO-main/models/OperatorFree/NN.py',
+    'baselines/neural_model/Tau_BNO-main/models/OperatorFree/layers.py',
+    'baselines/neural_model/RealPDEBench/realpdebench/model/fno.py',
+    'baselines/neural_model/RealPDEBench/realpdebench/model/MWT_libs/models.py',
+    'baselines/neural_model/Tau_BNO-main/models/WNO/wno.py',
+    'baselines/neural_model/Tau_BNO-main/models/WNO/wavelet_convolution.py',
+    'baselines/neural_model/Tau_BNO-main/models/MWNO/models.py',
+    'baselines/neural_model/Tau_BNO-main/models/MWNO/utils.py',
+    'baselines/neural_model/GNOT/models/mmgpt.py',
+    'baselines/neural_model/transolver/Physics_Attention.py',
+    'baselines/neural_model/LatentNeuralOperator/LNO-PyTorch/ForwardProblem/module/model.py',
+    'baselines/neural_model/bregmano/neuraloperator/neuralop/layers/fno_block.py',
+    'baselines/neural_model/LaMO/model/Latent_SSM_unshared.py',
+    'baselines/neural_model/LaMO/model/mamba_2D_v2.py',
+    'baselines/neural_model/KoNODE/main.py',
+    'baselines/neural_model/SC_Neural_Operators/AMBehroozi-SC_Neural_Operators-3423864/fno_ode /ODEs/ODE1/ode_FNO_IG_EQ_auto_loss.ipynb',
 ]
 
 
@@ -72,8 +76,16 @@ def main():
     parser.add_argument('--output', type=Path, help='Optional JSON report path')
     parser.add_argument('--models', nargs='+', help='Filter by current training registry names')
     parser.add_argument('--require-ready', action='store_true',
-                        help='Fail if any selected entry is outside the standard adaptation selection')
+                        help='Verify all paper_v1 sources, run CPU contract tests and author comparisons')
+    parser.add_argument('--paper', action='store_true', help='Check paper_v1 only')
     args = parser.parse_args()
+    pins = json.loads((PROJECT/'models/baselines/_upstream/paper_v1_sources.json').read_text())
+    if args.paper or args.require_ready:
+        sys.path.insert(0, str(WORKSPACE))
+        from budding_yeast_v2.models.baselines import PAPER_V1, PAPER_CONFIGS, PAPER_PROTOCOL
+        if args.models and set(args.models) - PAPER_V1.keys():
+            parser.error('Readiness review is limited to paper_v1')
+        args.models = args.models or list(PAPER_V1)
     entries = [dict(method=method, registry=name, status=status, implementation=path,
                     sha256=digest(PROJECT / path), note=note)
                for method, name, status, path, note in SELECTION]
@@ -82,21 +94,57 @@ def main():
         if unknown:
             parser.error(f'Names outside the reviewed selection: {sorted(unknown)}')
         entries = [e for e in entries if e['registry'] in args.models]
-    report = dict(review_date='2026-10-21',
+    paper = args.paper or args.require_ready
+    report = dict(review_date='2026-12-27', profile='paper_v1' if paper else 'inventory',
                   meaning='Standard cores with declared task I/O and numerical backend adaptations; not a training performance claim.',
                   selected=entries,
-                  official_sources={path: digest(WORKSPACE / path) for path in SOURCES},
+                  official_sources={path: digest(WORKSPACE / path) for path in (pins if paper else sorted(set(SOURCES).union(pins)))},
                   pinned_remote_sources=json.loads((PROJECT/'models/baselines/_upstream/operatorfree_sources.json').read_text()),
                   retained_core_sources={str(path.relative_to(PROJECT)):digest(path)
                       for path in sorted((PROJECT/'models/baselines/_upstream').glob('*.py'))})
+    report['ready'] = None
+    if paper:
+        report['configurations'] = PAPER_CONFIGS
+        report['protocol'] = PAPER_PROTOCOL
+        report['scope'] = 'CPU contract, synthetic step, precision and upstream parity only'
+        report['protocol_files'] = {
+            path: digest(PROJECT / path) for path in (
+                'train.py', 'eval.py', 'data/yeast_datamodule.py', 'models/baselines/__init__.py', 'models/yeast_lit_module.py',
+                'utils/training/runner.py', 'scripts/launch/paper_baselines.py',
+                'scripts/analysis/check_paper_precision.py', 'tests/check_paper_upstream.py',
+                'tests/test_paper_baselines.py', 'tests/test_baseline_cli_chain.py')}
+
+    if paper:
+        report['source_mismatch'] = [path for path, expected in pins.items()
+                                     if report['official_sources'][path] != expected]
+        for entry in entries:
+            entry['width_depth_modes'] = PAPER_V1[entry['registry']]
+    if args.require_ready:
+        report['ready'] = all(report['protocol_files'].values()) and bool(pins) and not report['source_mismatch'] and all(e['sha256'] for e in entries)
+        if report['ready']:
+            env = dict(os.environ, CUDA_VISIBLE_DEVICES='', WANDB_MODE='offline', OMP_NUM_THREADS='1',
+                       OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1', PYTHONDONTWRITEBYTECODE='1')
+            env['PYTHONPATH'] = os.pathsep.join([str(WORKSPACE), env.get('PYTHONPATH', '')])
+            # Always exercise all nine even when only a subset is printed.
+            for command in (['-m', 'pytest', '-q', 'tests/test_paper_baselines.py',
+                             'tests/test_baseline_cli_chain.py', '-k', 'test_paper_baselines or paper_v1'],
+                            ['tests/check_paper_upstream.py']):
+                run = subprocess.run([sys.executable, *command], cwd=PROJECT, env=env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                report.setdefault('checks', []).append(dict(
+                    args=command, exit_code=run.returncode, output=run.stdout.splitlines()))
+                print(run.stdout, file=sys.stderr)
+                if run.returncode or ' skipped' in run.stdout:
+                    report['ready'] = False
+                    break
     rendered = json.dumps(report, indent=2, ensure_ascii=False) + '\n'
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(rendered)
     else:
         print(rendered, end='')
-    if args.require_ready and any(e['status'] != 'standard_task_adaptation' for e in entries):
-        parser.exit(1, 'Selected entries are not standard task adaptations; see audit report.\n')
+    if args.require_ready and not report['ready']:
+        parser.exit(1, 'Source, contract or numerical comparison failed.\n')
 
 
 if __name__ == '__main__':

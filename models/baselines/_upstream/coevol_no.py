@@ -174,8 +174,9 @@ class DualExactBlock(nn.Module):
 
     def __init__(self, dim_lat, dim_tok, num_heads=4, mlp_ratio=1.0,
                  init_values=1e-5, qkv_bias=False,
-                 x_exact_update=False, s_approximate=False):
+                 x_exact_update=False, s_approximate=False, drop_path=0.0):
         super().__init__()
+        self.drop_path = drop_path
         self.norm_lat = nn.LayerNorm(dim_lat)
         self.norm_tok = nn.LayerNorm(dim_tok)
         self.cross_attn = DualExactStateAttention(
@@ -188,12 +189,18 @@ class DualExactBlock(nn.Module):
         self.mlp_tok = _Mlp(dim_tok, int(dim_tok * mlp_ratio))
         self.ls_tok2 = LayerScale(dim_tok, init_values)
 
+    def _drop(self, x):
+        if not self.training or not self.drop_path:
+            return x
+        keep = 1.0 - self.drop_path
+        return x * x.new_empty((x.size(0), 1, 1)).bernoulli_(keep).div_(keep)
+
     def forward(self, x_lat, x_tok, momentum_s, momentum_x):
         x_tok_raw = x_tok
         x_tok_norm = self.norm_tok(x_tok_raw)
         x_lat, x_tok_norm_updated, momentum_s, momentum_x = self.cross_attn(
             self.norm_lat(x_lat), x_tok_norm, momentum_s, momentum_x
         )
-        x_tok = x_tok_raw + self.ls_tok1(x_tok_norm_updated - x_tok_norm)
-        x_tok = x_tok + self.ls_tok2(self.mlp_tok(self.norm_tok2(x_tok)))
+        x_tok = x_tok_raw + self._drop(self.ls_tok1(x_tok_norm_updated - x_tok_norm))
+        x_tok = x_tok + self._drop(self.ls_tok2(self.mlp_tok(self.norm_tok2(x_tok))))
         return x_lat, x_tok, momentum_s, momentum_x

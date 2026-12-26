@@ -382,6 +382,9 @@ def main():
         graph_view=args.graph_view, adj_matrix_path=args.adj_matrix_path,
         norm_type=args.norm_type,
     )
+    if hp.get('baseline_profile') == 'paper_v1':
+        from budding_yeast_v2.utils.training.runner import configure_paper_precision
+        configure_paper_precision()
     print(f'Graph loading policy: {args.graph_load_policy}; provenance saved with metrics.')
     model = model.to(args.device)
     if args.real_reference is not None:

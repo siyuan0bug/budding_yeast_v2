@@ -431,7 +431,9 @@ class YeastDataModule(pl.LightningDataModule):
 
     def train_dataloader(self):
         return DataLoader(self.train_dataset_synth, batch_size=self.batch_size_synth,
-                          shuffle=True, drop_last=getattr(self,'drop_last_train',True),
+                          sampler=getattr(self, 'train_sampler', None),
+                          shuffle=getattr(self, 'train_sampler', None) is None,
+                          drop_last=getattr(self,'drop_last_train',True),
                           generator=getattr(self,'loader_generator',None),
                           num_workers=self.num_workers, pin_memory=True)
 

@@ -13,7 +13,8 @@ if 'PYTHONPATH' in os.environ:
 else:
     os.environ['PYTHONPATH'] = _repo_root
 
-from budding_yeast_v2.utils.training.runner import make_trainer, EpochSummaryCallback
+from budding_yeast_v2.utils.training.runner import (make_trainer, EpochSummaryCallback,
+    configure_paper_precision, PaperUpdateCounter)
 import time
 import argparse
 from budding_yeast_v2.utils.sampling.registry import CLI_STRATEGIES, STRATEGY_NAMES, strategy_spec, validate_system
@@ -135,6 +136,48 @@ class SimToRealVisualizerCallback(Callback):
 
 
 
+
+
+def apply_baseline_profile(parser, args, argv):
+    """Resolve fixed comparison settings before building paths and saving metadata."""
+    args.precision = 'bf16-mixed'
+    if args.baseline_profile == 'paper_v1':
+        from budding_yeast_v2.models.baselines import PAPER_PROTOCOL, paper_precision, paper_dimensions
+        args.precision = '32-true' if args.device == 'cpu' else paper_precision(args.model)
+        supplied = {arg.split('=')[0] for arg in argv}
+        for key, default in dict(batch_size=128, max_epochs=200, lr=5e-4, min_lr=1e-5).items():
+            if '--' + key not in supplied:
+                setattr(args, key, default)
+        args.lr_schedule = 'wsd'
+        args.stable_epochs = 100
+        args.no_wandb = True
+        if not any(arg.split('=')[0] == '--val_batch_size' for arg in argv):
+            args.val_batch_size = args.batch_size
+        args.training_protocol = PAPER_PROTOCOL
+        if args.max_epochs < 1 or not 0 <= args.warmup_epochs <= args.max_epochs:
+            parser.error('paper_v1 requires 0 <= warmup_epochs <= max_epochs and max_epochs > 0')
+        from budding_yeast_v2.models.baselines import PAPER_V1
+        if args.model not in PAPER_V1 or args.al_strategy != 'none' or args.rollout_type != 'one_time':
+            parser.error('paper_v1 requires a selected baseline, --al_strategy none and --rollout_type one_time')
+        fixed = dict(zip(('width', 'n_blocks', 'modes'), paper_dimensions(args.model, args.width if '--width' in supplied else None)))
+        fixed['loss_type'] = 'rel_l2_safe'
+        for key, value in fixed.items():
+            if any(arg.split('=')[0] == '--' + key for arg in argv) and getattr(args, key) != value:
+                parser.error(f'paper_v1 fixes --{key}={value}')
+            setattr(args, key, value)
+        args.hparam_tag = '_'.join(filter(None, (args.hparam_tag, 'paper_v1')))
+
+
+def configure_paper_data(datamodule, seed):
+    """Isolate loader RNG from initialization and withhold test metrics during fit."""
+    datamodule.loader_generator = torch.Generator().manual_seed(seed)
+    # RandomSampler draws complete shuffled permutations then a random prefix.
+    n = len(datamodule.train_dataset_synth)
+    batch = datamodule.batch_size_synth
+    datamodule.train_sampler = torch.utils.data.RandomSampler(
+        datamodule.train_dataset_synth, num_samples=((n + batch - 1) // batch) * batch,
+        generator=datamodule.loader_generator)
+    datamodule._external_validation = [datamodule.val_dataset_synth]
 
 
 def main():
@@ -301,7 +344,13 @@ def main():
     parser.add_argument('--use_hierarchical_dir', action='store_true', default=False,
                         help='启用分层语义化目录结构 (experiments/dataset/model/...)')
 
+    parser.add_argument('--paper_train_rows', type=int, help='Check the frozen training split before fitting')
+    parser.add_argument('--baseline_profile', choices=['legacy', 'paper_v1'], default='legacy',
+                        help='paper_v1 fixes architecture, one-shot prediction and rel_l2_safe')
     args = parser.parse_args()
+    apply_baseline_profile(parser, args, sys.argv[1:])
+    if args.baseline_profile == 'paper_v1':
+        configure_paper_precision()
     if not math.isfinite(args.lr) or args.lr <= 0 or not math.isfinite(args.min_lr) or not 0 <= args.min_lr <= args.lr:
         parser.error('Require finite lr > 0 and 0 <= min_lr <= lr')
     if args.model == 'sc_fno' and (args.loss_type != 'sc_sensitivity' or not args.sensitivity_path):
@@ -331,6 +380,8 @@ def main():
 
     # 确定实际实验输出目录
     run_name = args.name or f"{args.model}_{args.loss_type}_seed{args.seed}_trainfit1"
+    if args.baseline_profile == "paper_v1":
+        run_name += "_paper_v1"
     if args.exp_dir:
         actual_exp_dir = os.path.abspath(args.exp_dir)
     elif args.use_hierarchical_dir:
@@ -364,6 +415,15 @@ def main():
     if args.al_strategy!='none':ckpt_dir=os.path.join(actual_exp_dir,'rounds')
     if args.al_strategy!='none' and os.path.isfile(os.path.join(actual_exp_dir,'config.json')):
         raise FileExistsError('AL output already contains a run; choose a new --exp_dir')
+    if args.baseline_profile == 'paper_v1':
+        # A batch launcher can already have opened train.log. Claim the run
+        # atomically before setup, including when two direct CLIs race.
+        os.makedirs(actual_exp_dir, exist_ok=True)
+        if set(os.listdir(actual_exp_dir)) - {'train.log'}:
+            raise FileExistsError(f'Existing paper output: {actual_exp_dir}')
+        with open(os.path.join(actual_exp_dir, 'protocol.json'), 'x') as stream:
+            json.dump(dict(protocol=args.training_protocol, precision=args.precision,
+                           model=args.model, seed=args.seed), stream)
     os.makedirs(ckpt_dir, exist_ok=True)
     os.makedirs(actual_exp_dir, exist_ok=True)
 
@@ -389,6 +449,8 @@ def main():
             loss_type=args.loss_type,
             lr=args.lr,
             min_lr=args.min_lr,
+            lr_schedule=getattr(args, 'lr_schedule', 'cosine'),
+            stable_epochs=getattr(args, 'stable_epochs', 0),
             weight_decay=args.weight_decay,
             max_epochs=args.max_epochs,
             warmup_epochs=args.warmup_epochs,
@@ -396,6 +458,7 @@ def main():
             ode_method=args.ode_method,
             ode_rtol=args.ode_rtol,
             ode_atol=args.ode_atol,
+            baseline_profile=args.baseline_profile,
             lambda_phys=args.lambda_phys,
             lambda_jump=args.lambda_jump,
             lambda_penalty=args.lambda_penalty,
@@ -429,6 +492,20 @@ def main():
 
     with log_stage('initial dataset loading and normalization',dataset=datamodule.dataset_path):
         datamodule.setup('fit')
+    if args.baseline_profile == 'paper_v1':
+        from budding_yeast_v2.data.dataset_archive import fingerprint
+        from budding_yeast_v2.data.sensitivity import preprocessing_fingerprint
+        if args.paper_train_rows is not None and len(datamodule.train_dataset_synth) != args.paper_train_rows:
+            raise ValueError(f"Expected {args.paper_train_rows} training rows after splitting, "
+                             f"got {len(datamodule.train_dataset_synth)}")
+        configure_paper_data(datamodule, args.seed)
+        state = datamodule.preprocessing_state()
+        # Compare the actual split (including order) and fitted statistics across
+        # architectures, even when a dataset carries its own precomputed split.
+        args.data_identity = fingerprint(dict(
+            dataset=state['dataset'], fit_scope=state['fit_scope'],
+            split={key: np.asarray(ids).tolist() for key, ids in state['split'].items()},
+            statistics=preprocessing_fingerprint(datamodule)))
     if args.system!='auto' and args.system!=datamodule.system_id:
         raise ValueError('--system contradicts the dataset biological system')
     if args.al_strategy != 'none':
@@ -685,7 +762,12 @@ def main():
             save_top_k=1,
         )
         curve_callback = TrainingCurveCallback(save_dir=actual_exp_dir, exp_name=run_name, loss_type=args.loss_type, model_name=args.model)
-        callbacks = [checkpoint_callback, lr_monitor, visualizer, EpochSummaryCallback(), curve_callback]
+        callbacks = [checkpoint_callback, lr_monitor, EpochSummaryCallback(), curve_callback]
+        if args.baseline_profile == 'legacy':
+            callbacks.insert(2, visualizer)
+        else:
+            update_counter = PaperUpdateCounter()
+            callbacks.append(update_counter)
 
         print("🌱 [Baseline Mode] 未启用主动学习，数据集在全生命周期锁定。")
 
@@ -696,13 +778,21 @@ def main():
             accelerator=args.device,
             devices=args.devices,
             gradient_clip_val=1.0,
-            precision="bf16-mixed",
+            precision=args.precision,
             strategy='ddp_find_unused_parameters_true' if args.devices > 1 else 'auto',
             reload_dataloaders_every_n_epochs=0,
             num_sanity_val_steps=0
         )
         with log_stage('static model training',epochs=args.max_epochs):
             trainer.fit(model, datamodule=datamodule)
+        if args.baseline_profile == 'paper_v1' and trainer.is_global_zero:
+            summary = update_counter.summary(trainer)
+            summary.update(protocol=args.training_protocol, precision=args.precision,
+                           best_checkpoint=checkpoint_callback.best_model_path,
+                           train_batches=trainer.num_training_batches,
+                           expected_steps=trainer.num_training_batches * args.max_epochs)
+            with open(os.path.join(actual_exp_dir, 'updates.json'), 'x') as stream:
+                json.dump(summary, stream, indent=2)
     
     wandb.finish()
 

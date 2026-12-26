@@ -55,7 +55,7 @@ def test_standard_forward_backward_all_inputs_and_checkpoint(name):
 
 
 def test_selected_directory_and_registry_have_no_modified_baseline_aliases():
-    expected={'unet','mlp','resnet','kan','transformer','mamba','deeponet','fno','wno','mwt','gnot','transolver',
+    expected={'unet','mlp','resnet','kan','transformer','mamba','deeponet','fedonet','fno','wno','mwt','gnot','transolver',
               'latent_no','laplace_no','fnox','hp_fnox','hp_fnoc','saot','coevol_no','kano',
               'neural_ode','sc_fno','bregman_fno','lamo','konode'}
     assert set(BASELINE_REGISTRY)==expected
@@ -115,7 +115,7 @@ def rearrange_output(x,pattern):
 def test_transolver_attention_matches_actual_official_source():
     from budding_yeast_v2.models.baselines._upstream.transolver import Physics_Attention_Irregular_Mesh
     root=Path(__file__).resolve().parents[2]
-    ns=load_source_classes(root/'baselines/transolver/Physics_Attention.py',
+    ns=load_source_classes(root/'baselines/neural_model/transolver/Physics_Attention.py',
                            {'Physics_Attention_Irregular_Mesh'},dict(torch=torch,nn=nn,rearrange=rearrange_output))
     original=ns['Physics_Attention_Irregular_Mesh'](8,heads=2,dim_head=4,slice_num=3)
     adapted=Physics_Attention_Irregular_Mesh(8,heads=2,dim_head=4,slice_num=3)
@@ -127,7 +127,7 @@ def test_transolver_attention_matches_actual_official_source():
 def test_gnot_expert_attention_matches_actual_official_source():
     from budding_yeast_v2.models.baselines._upstream.gnot import MoEGPTConfig,MIOECrossAttentionBlock
     root=Path(__file__).resolve().parents[2]
-    ns=load_source_classes(root/'baselines/GNOT/models/mmgpt.py',
+    ns=load_source_classes(root/'baselines/neural_model/GNOT/models/mmgpt.py',
         {'LinearAttention','LinearCrossAttention','MIOECrossAttentionBlock'},
         dict(torch=torch,nn=nn,F=F,rearrange=rearrange_output,MultipleTensors=list,
              GELU=nn.GELU,ReLU=nn.ReLU,Tanh=nn.Tanh,Sigmoid=nn.Sigmoid))
@@ -201,7 +201,7 @@ def test_sensitivity_sidecar_is_bound_to_data_and_normalization(tmp_path):
 def test_konode_field_and_koopman_dynamics_match_official_equations():
     from budding_yeast_v2.models.baselines.konode import KoNODE
     root=Path(__file__).resolve().parents[2]
-    ns=load_source_classes(root/'baselines/KoNODE/main.py',{'ODEFunc'},dict(torch=torch,nn=nn,F=F))
+    ns=load_source_classes(root/'baselines/neural_model/KoNODE/main.py',{'ODEFunc'},dict(torch=torch,nn=nn,F=F))
     original=ns['ODEFunc'](w_size=4,num_layers=4,hidden_dim=8,input_dim=8,output_dim=3)
     adapted=KoNODE(num_vars=3,param_dim=5,width=8,n_blocks=4,koopman_dim=4)
     adapted.encoder.load_state_dict(original.encoder.state_dict())
@@ -226,7 +226,7 @@ def test_actual_budding_500_query_contract(name):
 def test_lno_phca_matches_actual_official_source():
     from budding_yeast_v2.models.baselines._upstream.lno import LNO as Adapted
     root=Path(__file__).resolve().parents[2]
-    ns=load_source_classes(root/'baselines/LatentNeuralOperator/LNO-PyTorch/ForwardProblem/module/model.py',
+    ns=load_source_classes(root/'baselines/neural_model/LatentNeuralOperator/LNO-PyTorch/ForwardProblem/module/model.py',
                            {'Attention_Vanilla','MLP','LNO'},dict(torch=torch,math=math))
     ns['ACTIVATION']={'GELU':nn.GELU()};ns['ATTENTION']={'Attention_Vanilla':ns['Attention_Vanilla']}
     args=(2,4,8,2,1,1,9,3,'Attention_Vanilla','GELU',{'time':False})
@@ -249,7 +249,7 @@ def test_hydra_unfused_path_matches_official_class_with_dense_ssd_backend():
         assert pattern=='b l (g n) -> b l g n'
         return x.reshape(*x.shape[:2],kwargs['g'],-1)
     root=Path(__file__).resolve().parents[2]
-    ns=load_source_classes(root/'baselines/LaMO/model/mamba_2D_v2.py',{'Hydra'},
+    ns=load_source_classes(root/'baselines/neural_model/LaMO/model/mamba_2D_v2.py',{'Hydra'},
         dict(torch=torch,nn=nn,F=F,math=math,repeat=repeat,rearrange=rearrange,
              RMSNormGated=RMSNormGated,mamba_chunk_scan_combined=dense_scan))
     args=dict(d_model=8,d_state=4,d_conv=3,expand=1,headdim=2,ngroups=2,use_mem_eff_path=False)

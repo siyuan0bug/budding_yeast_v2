@@ -48,9 +48,18 @@ htmlcov/
 
 # 5. Toolchains & test suites policy
 /tests/outputs/
-/tests/
+/tests/*
+!/tests/test_paper_baselines.py
+!/tests/check_paper_upstream.py
+!/tests/test_new_neural_baselines.py
 /scripts/analysis/outputs/
-/scripts/
+/scripts/*
+!/scripts/analysis/
+/scripts/analysis/*
+!/scripts/analysis/check_paper_precision.py
+!/scripts/launch/
+/scripts/launch/*
+!/scripts/launch/paper_baselines.py
 # Note: scripts/launch/ and scripts/eval/ are retained and tracked
 
 /analysis/

@@ -29,8 +29,13 @@ from .fno import SpectralConv1d
 class ComplexLinear(nn.Module):
     """Complex-valued linear layer operating in complex64/complex128 for BF16 safety."""
 
-    def __init__(self, in_features, out_features):
+    def __init__(self, in_features, out_features, paper=False):
         super().__init__()
+        if paper:
+            linear = nn.Linear(in_features, out_features)
+            self.weight = nn.Parameter(linear.weight.detach().to(torch.cfloat))
+            self.bias = nn.Parameter(linear.bias.detach().to(torch.cfloat))
+            return
         self.weight = nn.Parameter(
             torch.randn(out_features, in_features, dtype=torch.cfloat) * (in_features ** -0.5) * 0.5
         )
@@ -52,7 +57,7 @@ class CoupledMLPSpectralConv1d(nn.Module):
     and inverse-transformed back per variable.
     """
 
-    def __init__(self, num_vars, var_width, modes, spectral_dim=None):
+    def __init__(self, num_vars, var_width, modes, spectral_dim=None, paper=False):
         super().__init__()
         if num_vars < 1 or var_width < 1 or modes < 1:
             raise ValueError("num_vars, var_width, and modes must be positive")
@@ -66,12 +71,13 @@ class CoupledMLPSpectralConv1d(nn.Module):
             spectral_dim = min(max(var_width, 16), total_channels)
         self.spectral_dim = spectral_dim
 
-        self.encoder = ComplexLinear(total_channels, spectral_dim)
+        self.paper = paper
+        self.encoder = ComplexLinear(total_channels, spectral_dim, paper)
         self.scale = 1.0 / (spectral_dim * spectral_dim)
         self.weights = nn.Parameter(
             self.scale * torch.rand(spectral_dim, spectral_dim, modes, dtype=torch.cfloat)
         )
-        self.decoder = ComplexLinear(spectral_dim, total_channels)
+        self.decoder = ComplexLinear(spectral_dim, total_channels, paper)
 
     def forward(self, x):
         # x: (B, V, W, T)
@@ -87,10 +93,12 @@ class CoupledMLPSpectralConv1d(nn.Module):
         out_mixed = torch.einsum(
             "bik,iok->bok", mixed, self.weights[..., :count].to(mixed.dtype)
         )
-        decoded = self.decoder(out_mixed)
-
-        out_flat = torch.zeros_like(flat_spec)
-        out_flat[..., :count] = decoded
+        # The author's affine decoder also contributes bias above the cutoff.
+        if self.paper:
+            out_flat = self.decoder(F.pad(out_mixed, (0, K - count)))
+        else:
+            out_flat = torch.zeros_like(flat_spec)
+            out_flat[..., :count] = self.decoder(out_mixed)
         out_spec = out_flat.reshape(B, V, W, K)
         return torch.fft.irfft(out_spec, n=T, dim=-1).to(orig_dtype)
 
@@ -109,6 +117,7 @@ class _FNOxBase(nn.Module):
         var_width=None,
         spectral_dim=None,
         use_hyper_shift=False,
+        paper=False,
     ):
         super().__init__()
         if n_blocks < 1 or padding < 0:
@@ -123,7 +132,8 @@ class _FNOxBase(nn.Module):
         if var_width is None:
             var_width = max(4, min(width, 8))
         self.var_width = var_width
-        self.basis_dim = max(16, min(64, width))
+        self.paper = paper
+        self.basis_dim = width if paper else max(16, min(64, width))
 
         # P1: shared lift across variables taking [y0_v, params, t]
         # (preserves full conditioning while keeping the per-variable P1 structure).
@@ -131,7 +141,7 @@ class _FNOxBase(nn.Module):
 
         # G_coupled: Fourier-domain cross-variable coupling layers.
         self.spectral = nn.ModuleList([
-            CoupledMLPSpectralConv1d(num_vars, var_width, modes, spectral_dim=spectral_dim)
+            CoupledMLPSpectralConv1d(num_vars, var_width, modes, spectral_dim=spectral_dim, paper=paper)
             for _ in range(n_blocks)
         ])
 
@@ -148,7 +158,7 @@ class _FNOxBase(nn.Module):
 
         if self.use_hyper_shift:
             # Lightweight linear hypernetwork producing layer-wise shifts s_l(t, params).
-            self.hypernet = nn.Linear(param_dim + 1, n_blocks * var_width)
+            self.hypernet = nn.Linear(param_dim + (2 if paper else 1), n_blocks * var_width)
 
     def forward(self, x, params, return_features=False):
         grid = joint_condition_grid(x, params, self.num_vars, self.param_dim, uniform=True)
@@ -165,7 +175,10 @@ class _FNOxBase(nn.Module):
         h = self.lift(per_var_in.permute(0, 1, 3, 2)).permute(0, 1, 3, 2)
 
         shifts = None
-        if self.use_hyper_shift:
+        if self.use_hyper_shift and self.paper:
+            s = self.hypernet(per_var_in.transpose(2, 3))
+            shifts = s.reshape(B, V, T, self.n_blocks, self.var_width).permute(0, 3, 1, 4, 2)
+        elif self.use_hyper_shift:
             # (B, T, P+1) -> (B, T, n_blocks * var_width) -> (B, n_blocks, 1, var_width, T)
             s = self.hypernet(pt.transpose(1, 2))
             s = s.reshape(B, T, self.n_blocks, self.var_width).permute(0, 2, 3, 1)
@@ -191,7 +204,12 @@ class _FNOxBase(nn.Module):
         # Q2c projection with LayerNorm on pre-activation adaptive basis
         basis = self.q_basis(h.reshape(B, V * self.var_width, T))
         basis = basis.reshape(B, V, self.basis_dim, T).permute(0, 1, 3, 2)
-        basis = F.relu(self.q_norm(basis))
+        if self.paper:
+            # Joint field/time/basis statistics, affine shared over fields and time.
+            basis = F.layer_norm(basis, basis.shape[1:], eps=self.q_norm.eps)
+            basis = F.relu(basis * self.q_norm.weight + self.q_norm.bias)
+        else:
+            basis = F.relu(self.q_norm(basis))
         basis_flat = basis.permute(0, 1, 3, 2).reshape(B, V * self.basis_dim, T)
         out = self.q_coeff(basis_flat)
         if return_features:
@@ -220,11 +238,11 @@ class hpFNOx(_FNOxBase):
     """Hypernetwork-shift-modulated coupled FNOx (Jing et al., ICLR 2026 flagship)."""
 
     def __init__(self, num_vars=39, param_dim=141, width=64, modes=24, n_blocks=4,
-                 padding=8, var_width=None, spectral_dim=None):
+                 padding=8, var_width=None, spectral_dim=None, paper=False):
         super().__init__(
             num_vars=num_vars, param_dim=param_dim, width=width, modes=modes,
             n_blocks=n_blocks, padding=padding, var_width=var_width,
-            spectral_dim=spectral_dim, use_hyper_shift=True,
+            spectral_dim=spectral_dim, use_hyper_shift=True, paper=paper,
         )
 
 

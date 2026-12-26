@@ -21,7 +21,7 @@ _VARIANT_CONFIGS = {
 class CoEvolNO(nn.Module):
     def __init__(self, num_vars=39, param_dim=141, width=64, n_blocks=4,
                  n_heads=4, num_latents=32, mlp_ratio=1.0, variant="s_exact",
-                 qkv_bias=False):
+                 qkv_bias=False, paper=False):
         super().__init__()
         if width % n_heads != 0 or n_blocks < 1 or num_latents < 1:
             raise ValueError("width must divide by n_heads; n_blocks and num_latents must be positive")
@@ -41,10 +41,13 @@ class CoEvolNO(nn.Module):
             DualExactBlock(
                 dim_lat=width, dim_tok=width, num_heads=n_heads,
                 mlp_ratio=mlp_ratio, qkv_bias=qkv_bias, **pc_cfg,
+                drop_path=0.1 * i / max(1, n_blocks - 1) if paper else 0.0,
             )
-            for _ in range(n_blocks)
+            for i in range(n_blocks)
         ])
-        self.out_proj = nn.Linear(width, num_vars)
+        self.out_proj = (nn.Sequential(nn.Linear(width, 4 * width), nn.GELU(),
+                                       nn.Linear(4 * width, num_vars))
+                         if paper else nn.Linear(width, num_vars))
 
     def forward(self, x, params, return_features=False):
         grid = joint_condition_grid(x, params, self.num_vars, self.param_dim, uniform=False).transpose(1, 2)

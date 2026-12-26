@@ -1,0 +1,23 @@
+{
+  "baselines/neural_model/deeponet/seq2seq/learner/nn/deeponet.py": "a09c864be94efdebf2d21faa8b9f902cb60f7b6f590047364e238f74bd3d9db8",
+  "baselines/neural_model/deeponet/seq2seq/learner/nn/fnn.py": "9fc69833e7db4248c17c4c68d8f4b7982d752c59c3bca9d67740bdfd74dcc0fa",
+  "baselines/neural_model/neuraloperator/neuralop/layers/spectral_convolution.py": "1ac56bb99d6f7bb0f9694f5eec995e20e762e9e53c0e3cca6af7798f695a9b67",
+  "baselines/neural_model/neuraloperator/neuralop/layers/fno_block.py": "03363d2810528d7de7ff8716929fc25dbcd9c2d5bcd720d573b43ed58ba95f3e",
+  "baselines/neural_model/Fourier-Embedded-DeepONets/Burgers/Burgers_number_of_training_samples.ipynb": "558fa540eb6fcaf82c50f54a1743e7c90512f3b674e1db9bf5aa7d9589397c35",
+  "baselines/neural_model/hpFNOx/models.py": "d8c7e533cd42442033be2c8af90b7728ee2ab1edb7a124d3f8ba8cfcaa96f8a1",
+  "baselines/neural_model/Laplace-Neural-Operator/1D_Duffing_c0/main.py": "33cd7044f453eb2ff209b6b3b329d7f665190f87c8bd192a06125c4109c144a5",
+  "baselines/neural_model/transolver/PDE-Solving-StandardBenchmark/model/Transolver_Irregular_Mesh.py": "5259759f7ecc6a954c8442ac8359990b9f242f1437c452c69e5e0f03549b5311",
+  "baselines/neural_model/transolver/PDE-Solving-StandardBenchmark/model/Physics_Attention.py": "4fc710f6f96788fb59cb19fab8d64873d3d16e9e182f12a544d451c74c548cc7",
+  "baselines/neural_model/transolver/PDE-Solving-StandardBenchmark/model/Embedding.py": "1371e3c234d2d29be783ee817ecc7e65e8e0b36024b95b6c3c256b2054a9720d",
+  "baselines/neural_model/SAOT/model/SAOT_Irregular_Mesh.py": "04701a0279061b0933f4892f64414fa575c612f161710f5e0996033512dcb5d0",
+  "baselines/neural_model/SAOT/model/Spectral_Attention.py": "a3088126e4e04e3e4a6af72fd7386db05f4df985c6987a3a55f6c9570ce8af1a",
+  "baselines/neural_model/SAOT/model/torch_wavelets_1D.py": "a71696409d2bf387c8140631ef1f971474e01cc8871036b2fa862d0a91ee4f6f",
+  "baselines/neural_model/SAOT/model/linear_transformers/attention/linear_attention.py": "9df6383780061a235dcff939ba026dace8eff56d714f2957776ffdc35f2ff53d",
+  "baselines/neural_model/SAOT/model/linear_transformers/masking.py": "9ac65b49d70cf9303448a4cdcaff23141b319b172b806d1c1c1007146aacf34e",
+  "baselines/neural_model/CoEvol-NO/coevol_no/layers.py": "12b1e53727abcfe27a282efd719725bcbee9ad3504b1e40c63520e17507a59e7",
+  "baselines/neural_model/CoEvol-NO/coevol_no/blocks.py": "7311d4caf2c116f4e0c27770fc9316b5667fe1e9bdfc104dafa64a19ccfaa229",
+  "baselines/neural_model/CoEvol-NO/coevol_no/analytical.py": "50345a915ee5739abdf74e946d82139f246d4818d819e0629275e11a7452471f",
+  "baselines/neural_model/CoEvol-NO/coevol_no/attention.py": "a510bb55dd480c3bb788a6ed4a36c4c0b14a7658da09c8ba63081501d65a34b1",
+  "baselines/neural_model/CoEvol-NO/coevol_no/models.py": "1cc61ac12d69b9a2340ed1c133158170d5398607c1c28e6bca10ffba4b6a29bf",
+  "baselines/neural_model/CoEvol-NO/coevol_no/wrapper.py": "7b34aed849d7eab77829d4aecebc696ffc167bceecf64980497e3289e429015e"
+}

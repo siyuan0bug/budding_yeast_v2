@@ -125,6 +125,29 @@ class EpochSummaryCallback(Callback):
               f"lr={lr:.2e} | {elapsed:.1f}s", flush=True)
 
 
+def configure_paper_precision():
+    """Disable TF32 for FP32 operations, independently of mixed precision."""
+    torch.set_float32_matmul_precision('highest')
+    torch.backends.cudnn.allow_tf32 = False
+
+
+class PaperUpdateCounter(Callback):
+    """Count actual optimizer calls and distinguish zero-learning-rate steps."""
+
+    def __init__(self):
+        self.steps = 0
+        self.positive_lr_steps = 0
+
+    def on_before_optimizer_step(self, trainer, pl_module, optimizer):
+        self.steps += 1
+        if any(group['lr'] > 0 for group in optimizer.param_groups):
+            self.positive_lr_steps += 1
+
+    def summary(self, trainer):
+        return dict(global_step=trainer.global_step, optimizer_steps=self.steps,
+                    positive_lr_steps=self.positive_lr_steps)
+
+
 def make_trainer(**kwargs):
     """Common Lightning execution settings for static, online and complete-pool runs."""
     accelerator = kwargs.get('accelerator','cpu')
