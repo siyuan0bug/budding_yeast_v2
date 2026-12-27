@@ -26,6 +26,8 @@ def add_parser(subparsers):
 def execute(args):
     configuration = {} if args.continual_config is None else json.loads(args.continual_config.read_text())
     cfg = ContinualConfig(**configuration).validate()
+    from ..ours.compass_lite import validate
+    validate(args.method, args.pool, cfg)
     if args.dry_run:
         extra = {}
         from ..baseline.hggs_full import HGGS_DISTANCE

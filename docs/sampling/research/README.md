@@ -43,6 +43,6 @@
 
 ## 双 Agent 交接（R35+）
 
-[R35–R39 提案和报告](handoff/R35-R39.md) · [R40 提案](handoff/R40_proposal.md)
+[R35–R39 提案和报告](handoff/R35-R39.md) · [R40 提案](handoff/R40_proposal.md) · [R41 设计](handoff/R41_proposal.md) · [前置诊断](handoff/R41_report.md) · [R42 三变体分析](handoff/R42_report.md) · [R43 跨预算诊断](handoff/R43_report.md) · [R44 诊断](handoff/R44_report.md)
 
 Astra 在本路线的 `handoff/<ID>_proposal.md` 写提案。Antigravity 在 `handoff/<ID>_report.md` 回传结果，并同步更新 [journal.md](journal.md)、[current_state.json](current_state.json) 和[榜单](../LEADERBOARD.md)。首次交接时如无 `handoff/` 目录，随提案创建。角色分工和模板见[协作规范](../../shared/DUAL_AGENT_HANDOFF.md)。

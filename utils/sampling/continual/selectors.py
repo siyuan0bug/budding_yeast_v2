@@ -12,8 +12,10 @@ from ..baseline.peaks import PEAKSStream, mean_hidden, candidate_scores
 from ..baseline.regression import gradient_bank
 from ..contracts import PoolInputs
 from ..registry import select
+from ..ours import compass_lite
 
 
+REFERENCE_DESIGNS = {'ours_reference_design': True, 'ours_reference_uniform': False}
 WEIGHTED = {'low_rank', 'clustering_sensitivity', 'eracs_regression'}
 FIXED_UNIVERSE = {'low_rank', 'clustering_sensitivity', 'lev_input'}
 
@@ -45,6 +47,19 @@ class RoundSelector:
 
     def choose(self, ctx, count, used):
         rng = np.random.default_rng(ctx.seed)
+        if self.method in compass_lite.POOL:
+            if ctx.label_reader is not None or len(ctx.train.inputs.ids) != self.final_budget - self.total_new + used:
+                raise ValueError('Unexpected Lite label access or training size')
+            idx, info = compass_lite.select(ctx.pool, ctx.train.inputs, ctx.predictor, self.lite_scales,
+                                            self.lite_prior, count, ctx.seed, compass_lite.POOL[self.method])
+            return ctx.pool.ids[idx], np.ones(count), info
+        if self.method in REFERENCE_DESIGNS:
+            from ..ours.reference_design import select as reference_select
+            initial = self.final_budget - self.total_new
+            if len(ctx.train.inputs.ids) != initial + used:
+                raise ValueError('Unexpected training size in reference design')
+            result = reference_select(ctx, count, initial, weighted=REFERENCE_DESIGNS[self.method])
+            return result.ids, np.ones(count), result.diagnostics
         if self.method == 'lev_input':
             if self.candidate_window == 'disjoint_shard':
                 result = select('lev_input', ctx, count)

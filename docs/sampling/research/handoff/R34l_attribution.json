@@ -1,0 +1,570 @@
+{
+  "42": {
+    "L": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_lhs51/fno/lhs/random_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/performance.csv",
+      "sha": "e55ff7dc7dd89ed745eea08cf0b1f9ce07a9d48455cb3ba170e8c6a9176177f5",
+      "training": [
+        "fno",
+        "rel_l2_safe",
+        [
+          10,
+          200
+        ],
+        128,
+        192,
+        24,
+        0.0005
+      ],
+      "mutation_test": {
+        "NRMSE": 0.4517516009275869,
+        "mean_bounded_vrmse": 0.3763119375863711,
+        "MSE": 199.42803955078125,
+        "MAE": 0.29850146174430847,
+        "worst_10pct_mean_nrmse": 0.8790668142902717
+      },
+      "real_mutants": {
+        "NRMSE": 0.4250407162889239,
+        "mean_bounded_vrmse": 0.39668201595093444,
+        "MSE": 12.291598320007324,
+        "MAE": 0.1973119080066681,
+        "worst_10pct_mean_nrmse": 0.9459103098996109
+      }
+    },
+    "M": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/random_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/performance.csv",
+      "sha": "2e2ae769fa49a45da3adcf72acaa2ca8b7fcf304e6a919a975e964b07c734a43",
+      "training": [
+        "fno",
+        "rel_l2_safe",
+        [
+          10,
+          200
+        ],
+        128,
+        192,
+        24,
+        0.0005
+      ],
+      "mutation_test": {
+        "NRMSE": 0.36407373122152226,
+        "mean_bounded_vrmse": 0.2545147112831786,
+        "MSE": 41.50016403198242,
+        "MAE": 0.14912675321102142,
+        "worst_10pct_mean_nrmse": 0.696632789571685
+      },
+      "real_mutants": {
+        "NRMSE": 0.30703499240966897,
+        "mean_bounded_vrmse": 0.2672710738730817,
+        "MSE": 1.0506960153579712,
+        "MAE": 0.09461354464292526,
+        "worst_10pct_mean_nrmse": 0.7645136557745349
+      }
+    },
+    "F": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/performance.csv",
+      "sha": "dee9fbc02e250a694e2e2ab103501d355deae7fef8e99b33131e3175b9dcba70",
+      "training": [
+        "fno",
+        "rel_l2_safe",
+        [
+          10,
+          200
+        ],
+        128,
+        192,
+        24,
+        0.0005
+      ],
+      "mutation_test": {
+        "NRMSE": 0.352446676428976,
+        "mean_bounded_vrmse": 0.2596633694984987,
+        "MSE": 39.8245849609375,
+        "MAE": 0.15013013780117035,
+        "worst_10pct_mean_nrmse": 0.6681589226457142
+      },
+      "real_mutants": {
+        "NRMSE": 0.23924160103731593,
+        "mean_bounded_vrmse": 0.2454682161701987,
+        "MSE": 1.1769025325775146,
+        "MAE": 0.08507578819990158,
+        "worst_10pct_mean_nrmse": 0.5793886208830115
+      }
+    },
+    "P": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/performance.csv",
+      "sha": "eaaabf234b7834cbc5bfc8190d3698df9bec5cbb382d10670ba1c1545957babd",
+      "training": [
+        "fno",
+        "rel_l2_safe",
+        [
+          10,
+          200
+        ],
+        128,
+        192,
+        24,
+        0.0005
+      ],
+      "mutation_test": {
+        "mean_bounded_vrmse": 0.2570240688702419,
+        "MSE": 62.07975769042969,
+        "MAE": 0.16398823261260986
+      },
+      "real_mutants": {
+        "mean_bounded_vrmse": 0.25086453902193606,
+        "MSE": 1.551028847694397,
+        "MAE": 0.0960952416062355
+      }
+    }
+  },
+  "123": {
+    "L": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_lhs51/fno/lhs/random_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/performance.csv",
+      "sha": "248a52c6aeadcc829961f1b113335d4dfbae225cfcef6f265a433a8145624282",
+      "training": [
+        "fno",
+        "rel_l2_safe",
+        [
+          10,
+          200
+        ],
+        128,
+        192,
+        24,
+        0.0005
+      ],
+      "mutation_test": {
+        "NRMSE": 0.4172204611103583,
+        "mean_bounded_vrmse": 0.368055082261404,
+        "MSE": 42.05894088745117,
+        "MAE": 0.23367653787136078,
+        "worst_10pct_mean_nrmse": 0.8482968090483156
+      },
+      "real_mutants": {
+        "NRMSE": 0.3876736457395152,
+        "mean_bounded_vrmse": 0.3856274867439671,
+        "MSE": 5.321456432342529,
+        "MAE": 0.17806394398212433,
+        "worst_10pct_mean_nrmse": 0.8205019257978031
+      }
+    },
+    "M": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/random_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/performance.csv",
+      "sha": "d0f6ab698a2fcabe4aac8198a4ed6e0d07fe4009d8f9b88ef6c6c2748f163c0f",
+      "training": [
+        "fno",
+        "rel_l2_safe",
+        [
+          10,
+          200
+        ],
+        128,
+        192,
+        24,
+        0.0005
+      ],
+      "mutation_test": {
+        "NRMSE": 0.3531392379322813,
+        "mean_bounded_vrmse": 0.24893819046914886,
+        "MSE": 35.818084716796875,
+        "MAE": 0.14162762463092804,
+        "worst_10pct_mean_nrmse": 0.6903325870132587
+      },
+      "real_mutants": {
+        "NRMSE": 0.2477410151767916,
+        "mean_bounded_vrmse": 0.25810275369049296,
+        "MSE": 1.601130485534668,
+        "MAE": 0.0942506343126297,
+        "worst_10pct_mean_nrmse": 0.5788432770344788
+      }
+    },
+    "F": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/performance.csv",
+      "sha": "452ebd050d492a2af59294fece6c9df9f974a25b30b462643423c8c9a591da1c",
+      "training": [
+        "fno",
+        "rel_l2_safe",
+        [
+          10,
+          200
+        ],
+        128,
+        192,
+        24,
+        0.0005
+      ],
+      "mutation_test": {
+        "NRMSE": 0.356647976514795,
+        "mean_bounded_vrmse": 0.25941481347633344,
+        "MSE": 38.539947509765625,
+        "MAE": 0.14451609551906586,
+        "worst_10pct_mean_nrmse": 0.7040671455721035
+      },
+      "real_mutants": {
+        "NRMSE": 0.24309586773903769,
+        "mean_bounded_vrmse": 0.25015357351675366,
+        "MSE": 1.1729263067245483,
+        "MAE": 0.086456798017025,
+        "worst_10pct_mean_nrmse": 0.600785177494694
+      }
+    },
+    "P": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/performance.csv",
+      "sha": "3b3f19e6098f2fa11d89de493b5b8a4930bd324712a14493e0554068b7705cbf",
+      "training": [
+        "fno",
+        "rel_l2_safe",
+        [
+          10,
+          200
+        ],
+        128,
+        192,
+        24,
+        0.0005
+      ],
+      "mutation_test": {
+        "mean_bounded_vrmse": 0.2584825342557376,
+        "MSE": 30.275922775268555,
+        "MAE": 0.14246109127998352
+      },
+      "real_mutants": {
+        "mean_bounded_vrmse": 0.2536789950784159,
+        "MSE": 3.0432515144348145,
+        "MAE": 0.0993577092885971
+      }
+    }
+  },
+  "1024": {
+    "L": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_lhs51/fno/lhs/random_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/performance.csv",
+      "sha": "42e8b77b61ec1284e8986ded353559f7b3a0fd656656977a16c1b58499b43f4b",
+      "training": [
+        "fno",
+        "rel_l2_safe",
+        [
+          10,
+          200
+        ],
+        128,
+        192,
+        24,
+        0.0005
+      ],
+      "mutation_test": {
+        "NRMSE": 0.44203634003564585,
+        "mean_bounded_vrmse": 0.3713436048626033,
+        "MSE": 78.21062469482422,
+        "MAE": 0.2796195149421692,
+        "worst_10pct_mean_nrmse": 0.901853155650749
+      },
+      "real_mutants": {
+        "NRMSE": 0.4046271557054803,
+        "mean_bounded_vrmse": 0.39195168520190654,
+        "MSE": 17.539535522460938,
+        "MAE": 0.20027197897434235,
+        "worst_10pct_mean_nrmse": 0.8824001004324458
+      }
+    },
+    "M": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/random_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/performance.csv",
+      "sha": "a21d972e9314f140367c6fbde6a5d9ab43c57ee413438cd61033c5a50183b638",
+      "training": [
+        "fno",
+        "rel_l2_safe",
+        [
+          10,
+          200
+        ],
+        128,
+        192,
+        24,
+        0.0005
+      ],
+      "mutation_test": {
+        "NRMSE": 0.3623749461138921,
+        "mean_bounded_vrmse": 0.2569966356619714,
+        "MSE": 34.560977935791016,
+        "MAE": 0.14945757389068604,
+        "worst_10pct_mean_nrmse": 0.7149463792243483
+      },
+      "real_mutants": {
+        "NRMSE": 0.25076428357275876,
+        "mean_bounded_vrmse": 0.25877859864991687,
+        "MSE": 1.6529479026794434,
+        "MAE": 0.08813372999429703,
+        "worst_10pct_mean_nrmse": 0.6134052708954071
+      }
+    },
+    "F": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/performance.csv",
+      "sha": "9b9fd0bc42233e0af433b87847c6ae4480c1cc0518aae34a3ab5db0d98ede70a",
+      "training": [
+        "fno",
+        "rel_l2_safe",
+        [
+          10,
+          200
+        ],
+        128,
+        192,
+        24,
+        0.0005
+      ],
+      "mutation_test": {
+        "NRMSE": 0.35251227257101425,
+        "mean_bounded_vrmse": 0.26126754517168804,
+        "MSE": 24.664148330688477,
+        "MAE": 0.14522413909435272,
+        "worst_10pct_mean_nrmse": 0.6962229937398423
+      },
+      "real_mutants": {
+        "NRMSE": 0.2584015710149615,
+        "mean_bounded_vrmse": 0.23769681222818326,
+        "MSE": 1.0412386655807495,
+        "MAE": 0.08162444084882736,
+        "worst_10pct_mean_nrmse": 0.6611387452314879
+      }
+    },
+    "P": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_r35_perm_both/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/performance.csv",
+      "sha": "4903fe95bd3b6828f8662efae5b3990a769ba3d75879f2672f140f53d99ebe9d",
+      "training": [
+        "fno",
+        "rel_l2_safe",
+        [
+          10,
+          200
+        ],
+        128,
+        192,
+        24,
+        0.0005
+      ],
+      "mutation_test": {
+        "mean_bounded_vrmse": 0.26159273853587417,
+        "MSE": 31.172256469726562,
+        "MAE": 0.14817507565021515
+      },
+      "real_mutants": {
+        "mean_bounded_vrmse": 0.2398054972656384,
+        "MSE": 0.7713434100151062,
+        "MAE": 0.07693400979042053
+      }
+    }
+  },
+  "typed": {
+    "42": {
+      "lhsvalidation": [
+        18,
+        18,
+        0
+      ],
+      "lhstest": [
+        15,
+        15,
+        0
+      ],
+      "mutationvalidation": [
+        103,
+        103,
+        0
+      ],
+      "mutationtest": [
+        116,
+        116,
+        0
+      ],
+      "real_visible": [
+        0,
+        0,
+        0
+      ]
+    },
+    "42_r35_perm_both": {
+      "lhsvalidation": [
+        17,
+        17,
+        0
+      ],
+      "lhstest": [
+        10,
+        10,
+        0
+      ],
+      "mutationvalidation": [
+        123,
+        123,
+        0
+      ],
+      "mutationtest": [
+        103,
+        103,
+        0
+      ],
+      "real_visible": [
+        0,
+        0,
+        0
+      ]
+    },
+    "123": {
+      "lhsvalidation": [
+        20,
+        20,
+        0
+      ],
+      "lhstest": [
+        13,
+        13,
+        0
+      ],
+      "mutationvalidation": [
+        107,
+        107,
+        0
+      ],
+      "mutationtest": [
+        89,
+        89,
+        0
+      ],
+      "real_visible": [
+        0,
+        0,
+        0
+      ]
+    },
+    "123_r35_perm_both": {
+      "lhsvalidation": [
+        18,
+        18,
+        0
+      ],
+      "lhstest": [
+        20,
+        20,
+        0
+      ],
+      "mutationvalidation": [
+        113,
+        113,
+        0
+      ],
+      "mutationtest": [
+        97,
+        97,
+        0
+      ],
+      "real_visible": [
+        0,
+        0,
+        0
+      ]
+    },
+    "1024": {
+      "lhsvalidation": [
+        10,
+        10,
+        0
+      ],
+      "lhstest": [
+        13,
+        13,
+        0
+      ],
+      "mutationvalidation": [
+        90,
+        90,
+        0
+      ],
+      "mutationtest": [
+        105,
+        105,
+        0
+      ],
+      "real_visible": [
+        0,
+        0,
+        0
+      ]
+    },
+    "1024_r35_perm_both": {
+      "lhsvalidation": [
+        14,
+        14,
+        0
+      ],
+      "lhstest": [
+        13,
+        13,
+        0
+      ],
+      "mutationvalidation": [
+        115,
+        115,
+        0
+      ],
+      "mutationtest": [
+        109,
+        109,
+        0
+      ],
+      "real_visible": [
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "splits": {
+    "42_lhs": [
+      15,
+      15
+    ],
+    "42_mutation": [
+      116,
+      116
+    ],
+    "42_r35_perm_both_lhs": [
+      10,
+      10
+    ],
+    "42_r35_perm_both_mutation": [
+      103,
+      103
+    ],
+    "123_lhs": [
+      13,
+      13
+    ],
+    "123_mutation": [
+      89,
+      90
+    ],
+    "123_r35_perm_both_lhs": [
+      20,
+      20
+    ],
+    "123_r35_perm_both_mutation": [
+      97,
+      99
+    ],
+    "1024_lhs": [
+      13,
+      13
+    ],
+    "1024_mutation": [
+      105,
+      106
+    ],
+    "1024_r35_perm_both_lhs": [
+      13,
+      13
+    ],
+    "1024_r35_perm_both_mutation": [
+      109,
+      111
+    ]
+  }
+}

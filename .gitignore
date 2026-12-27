@@ -52,6 +52,7 @@ htmlcov/
 !/tests/test_paper_baselines.py
 !/tests/check_paper_upstream.py
 !/tests/test_new_neural_baselines.py
+!/tests/test_compass_lite.py
 /scripts/analysis/outputs/
 /scripts/*
 !/scripts/analysis/
@@ -60,6 +61,7 @@ htmlcov/
 !/scripts/launch/
 /scripts/launch/*
 !/scripts/launch/paper_baselines.py
+!/scripts/launch/plan_compass_lite.py
 # Note: scripts/launch/ and scripts/eval/ are retained and tracked
 
 /analysis/

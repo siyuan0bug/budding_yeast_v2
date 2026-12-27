@@ -1,0 +1,538 @@
+{
+  "sha": {
+    "utils/sampling/continual/generation.py": "49bd4cc14b6de66f4b85835771db56317936c35cc815fb4d4370e26a7756db44",
+    "utils/sampling/ours/compass/selection.py": "13d4bc2213f34414fececd72a52d617035bf218d1bc726b600ec28fd87619bb8",
+    "utils/sampling/ours/compass/controller.py": "8026d98b4daffc8000b81b84907b4dc65adee00271913cf1fb936134ebfe6dd9",
+    "utils/sampling/ours/compass/scoring.py": "2f325f36fb55647c177944fb54d9d25073740568af5ac5e3b7207dd603b6507e",
+    "utils/sampling/ours/compass/manifold.py": "5eb6e84c1eade6287e50a0981f96a8df26ea52a4dfc315746c3fd8a1a5ccf484"
+  },
+  "fields": {
+    "pure_anchor_fraction": [
+      0.24,
+      36
+    ],
+    "spread_anchor_fraction": [
+      0.26,
+      37
+    ],
+    "epi_pair_bank": [
+      700,
+      39
+    ],
+    "epi_triple_bank": [
+      1300,
+      40
+    ],
+    "recomb_bank": [
+      850,
+      41
+    ],
+    "order_explore_bank": [
+      600,
+      42
+    ],
+    "top_epistasis_pairs": [
+      240,
+      43
+    ],
+    "top_triangle_cliques": [
+      1200,
+      44
+    ],
+    "hub_cap_multiplier": [
+      2.2,
+      45
+    ],
+    "max_pair_scan_per_ctx": [
+      1500,
+      46
+    ],
+    "epistasis_risk_weight": [
+      0.35,
+      48
+    ],
+    "guided_risk_alpha": [
+      0.55,
+      49
+    ],
+    "pca_dim": [
+      16,
+      51
+    ],
+    "topo_weight": [
+      0.25,
+      52
+    ],
+    "param_weight": [
+      0.35,
+      53
+    ],
+    "sketch_dim": [
+      512,
+      54
+    ],
+    "coact_threshold": [
+      0.7,
+      55
+    ],
+    "context_mode_threshold": [
+      0.75,
+      56
+    ],
+    "motif_lift_threshold": [
+      3.0,
+      57
+    ],
+    "min_motif_count": [
+      25,
+      58
+    ],
+    "max_order": [
+      null,
+      59
+    ],
+    "shrinkage_main": [
+      10.0,
+      60
+    ],
+    "shrinkage_pair": [
+      5.0,
+      61
+    ]
+  },
+  "refs": {
+    "pure_anchor_fraction": [
+      622,
+      934,
+      1053
+    ],
+    "spread_anchor_fraction": [
+      623,
+      893,
+      935,
+      1054
+    ],
+    "epi_pair_bank": [
+      617,
+      933
+    ],
+    "epi_triple_bank": [
+      618,
+      933
+    ],
+    "recomb_bank": [
+      619,
+      933
+    ],
+    "order_explore_bank": [
+      620,
+      933
+    ],
+    "top_epistasis_pairs": [
+      461
+    ],
+    "top_triangle_cliques": [
+      539
+    ],
+    "hub_cap_multiplier": [
+      214
+    ],
+    "max_pair_scan_per_ctx": [
+      409,
+      410
+    ],
+    "epistasis_risk_weight": [
+      1194
+    ],
+    "guided_risk_alpha": [
+      1213
+    ],
+    "pca_dim": [
+      1127,
+      1214
+    ],
+    "topo_weight": [
+      1128,
+      1215
+    ],
+    "param_weight": [
+      1129,
+      1216
+    ],
+    "sketch_dim": [
+      998
+    ],
+    "coact_threshold": [
+      177
+    ],
+    "context_mode_threshold": [
+      178
+    ],
+    "motif_lift_threshold": [
+      179
+    ],
+    "min_motif_count": [
+      180
+    ],
+    "max_order": [
+      607,
+      1025
+    ],
+    "shrinkage_main": [
+      313
+    ],
+    "shrinkage_pair": [
+      327
+    ]
+  },
+  "logs": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/data/acquisition.jsonl",
+      "sha": "ab7cacc51a4e4b7a2b03e47ebf5766ee3cc73783467b457bdf48e7a3712b241e",
+      "rounds": {
+        "1": {
+          "tags": {
+            "epi_triple": 542,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 173,
+            "order_epistasis": 245,
+            "recomb": 290
+          },
+          "cost": 8079
+        },
+        "2": {
+          "tags": {
+            "order_epistasis": 254,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_triple": 531,
+            "epi_pair": 137,
+            "recomb": 328
+          },
+          "cost": 7981
+        },
+        "3": {
+          "tags": {
+            "epi_triple": 502,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 140,
+            "recomb": 331,
+            "order_epistasis": 277
+          },
+          "cost": 7985
+        },
+        "4": {
+          "tags": {
+            "epi_triple": 490,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 144,
+            "order_epistasis": 258,
+            "recomb": 358
+          },
+          "cost": 7911
+        },
+        "5": {
+          "tags": {
+            "epi_triple": 477,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 118,
+            "order_epistasis": 276,
+            "recomb": 379
+          },
+          "cost": 7860
+        },
+        "6": {
+          "tags": {
+            "epi_triple": 480,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "recomb": 374,
+            "epi_pair": 111,
+            "order_epistasis": 285
+          },
+          "cost": 7807
+        },
+        "7": {
+          "tags": {
+            "epi_triple": 448,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "recomb": 405,
+            "epi_pair": 91,
+            "order_epistasis": 306
+          },
+          "cost": 7780
+        },
+        "8": {
+          "tags": {
+            "epi_triple": 473,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 101,
+            "recomb": 394,
+            "order_epistasis": 282
+          },
+          "cost": 7719
+        },
+        "9": {
+          "tags": {
+            "epi_triple": 455,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 78,
+            "recomb": 410,
+            "order_epistasis": 307
+          },
+          "cost": 7708
+        },
+        "10": {
+          "tags": {
+            "epi_triple": 413,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "order_epistasis": 302,
+            "recomb": 455,
+            "epi_pair": 80
+          },
+          "cost": 7652
+        }
+      }
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/data/acquisition.jsonl",
+      "sha": "3d4728841af87e34cfb8372de109a9a9fc66120cbe23ae0d67c3a48ec07e724b",
+      "rounds": {
+        "1": {
+          "tags": {
+            "epi_triple": 551,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 182,
+            "order_epistasis": 219,
+            "recomb": 298
+          },
+          "cost": 8084
+        },
+        "2": {
+          "tags": {
+            "epi_triple": 534,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 142,
+            "order_epistasis": 253,
+            "recomb": 321
+          },
+          "cost": 8021
+        },
+        "3": {
+          "tags": {
+            "epi_triple": 483,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "recomb": 338,
+            "epi_pair": 139,
+            "order_epistasis": 290
+          },
+          "cost": 7973
+        },
+        "4": {
+          "tags": {
+            "epi_triple": 499,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 131,
+            "recomb": 351,
+            "order_epistasis": 269
+          },
+          "cost": 7916
+        },
+        "5": {
+          "tags": {
+            "epi_triple": 493,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 125,
+            "order_epistasis": 271,
+            "recomb": 361
+          },
+          "cost": 7914
+        },
+        "6": {
+          "tags": {
+            "recomb": 401,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "order_epistasis": 280,
+            "epi_triple": 478,
+            "epi_pair": 91
+          },
+          "cost": 7834
+        },
+        "7": {
+          "tags": {
+            "epi_triple": 484,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 76,
+            "recomb": 391,
+            "order_epistasis": 299
+          },
+          "cost": 7781
+        },
+        "8": {
+          "tags": {
+            "epi_triple": 465,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "recomb": 389,
+            "epi_pair": 99,
+            "order_epistasis": 297
+          },
+          "cost": 7771
+        },
+        "9": {
+          "tags": {
+            "order_epistasis": 290,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_triple": 464,
+            "epi_pair": 95,
+            "recomb": 401
+          },
+          "cost": 7689
+        },
+        "10": {
+          "tags": {
+            "epi_triple": 453,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "order_epistasis": 301,
+            "recomb": 415,
+            "epi_pair": 81
+          },
+          "cost": 7675
+        }
+      }
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/data/acquisition.jsonl",
+      "sha": "15fe4e69a337c633876e0597b5fc57c15ae89541fc7f4d644f51f3428ce83c29",
+      "rounds": {
+        "1": {
+          "tags": {
+            "epi_triple": 553,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 164,
+            "order_epistasis": 232,
+            "recomb": 301
+          },
+          "cost": 8068
+        },
+        "2": {
+          "tags": {
+            "epi_triple": 513,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 156,
+            "recomb": 316,
+            "order_epistasis": 265
+          },
+          "cost": 8002
+        },
+        "3": {
+          "tags": {
+            "epi_triple": 485,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "order_epistasis": 272,
+            "epi_pair": 149,
+            "recomb": 344
+          },
+          "cost": 7948
+        },
+        "4": {
+          "tags": {
+            "epi_triple": 491,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 123,
+            "order_epistasis": 274,
+            "recomb": 362
+          },
+          "cost": 7899
+        },
+        "5": {
+          "tags": {
+            "epi_triple": 479,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 114,
+            "order_epistasis": 290,
+            "recomb": 367
+          },
+          "cost": 7879
+        },
+        "6": {
+          "tags": {
+            "epi_triple": 479,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "order_epistasis": 277,
+            "recomb": 392,
+            "epi_pair": 102
+          },
+          "cost": 7823
+        },
+        "7": {
+          "tags": {
+            "epi_triple": 463,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_pair": 98,
+            "recomb": 413,
+            "order_epistasis": 276
+          },
+          "cost": 7772
+        },
+        "8": {
+          "tags": {
+            "epi_triple": 462,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "recomb": 418,
+            "epi_pair": 87,
+            "order_epistasis": 283
+          },
+          "cost": 7761
+        },
+        "9": {
+          "tags": {
+            "epi_triple": 479,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "order_epistasis": 297,
+            "recomb": 402,
+            "epi_pair": 72
+          },
+          "cost": 7690
+        },
+        "10": {
+          "tags": {
+            "recomb": 418,
+            "spread_anchor": 650,
+            "pure_anchor": 600,
+            "epi_triple": 454,
+            "epi_pair": 77,
+            "order_epistasis": 301
+          },
+          "cost": 7654
+        }
+      }
+    }
+  }
+}

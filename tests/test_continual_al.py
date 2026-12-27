@@ -71,7 +71,7 @@ def test_continual_schedule_exact_200_epoch_10_round_contract():
     assert sum(epochs) == 200 and math.ceil(10000 / 128) * 200 == 15800
 
 
-@pytest.mark.parametrize('method,expected_members', [('lcmd_ll', 1), ('power', 2)])
+@pytest.mark.parametrize('method,expected_members', [('ours_reference_design', 1), ('lcmd_ll', 1), ('power', 2)])
 def test_continual_single_and_ensemble_m2_no_reset_full_pool_and_resume(tmp_path, method, expected_members):
     assert method in CONTINUAL_METHODS
     source, _ = make_pool(tmp_path / 'pool', count=32)
@@ -356,7 +356,7 @@ def test_30k_cluster_representatives_use_final_budget(tmp_path, monkeypatch):
     assert sorted(reps) == list(range(24))
 
 
-@pytest.mark.parametrize('method', ['random', 'power', 'lev_ll', 'lev_input', 'physics_pre_power', 'clustering_sensitivity', 'low_rank'])
+@pytest.mark.parametrize('method', ['compass_lite_pool', 'compass_lite_pool_perm', 'ours_reference_uniform', 'ours_reference_design', 'random', 'power', 'lev_ll', 'lev_input', 'physics_pre_power', 'clustering_sensitivity', 'low_rank'])
 def test_disjoint_shard_track1_respects_seed_random_order_and_strict_label_budget(tmp_path, method):
     source, _ = make_pool(tmp_path / 'pool', count=60)
     cfg = replace(config(), budgets=(4, 12), epochs=(1, 4), warmup=(0, 0), batch_size=4)

@@ -1,0 +1,318 @@
+{
+  "random_coverage_control_v1": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/random_coverage_control_v1/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e595/seed_42/eval/per_mutant_metrics.csv",
+      "sha256": "e64d62bcd7cd787746b04535e1812441f8cb5798c80f457f45f34ee2a59a7024",
+      "real": 0.14886383986514476
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/random_coverage_control_v1/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e595/seed_123/eval/per_mutant_metrics.csv",
+      "sha256": "98e50a8fba443daa9784a2bffbd25097d0e102ae03c3dad85e0832e0ce9a3bf4",
+      "real": 0.18509185819384005
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/random_coverage_control_v1/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e595/seed_1024/eval/per_mutant_metrics.csv",
+      "sha256": "8344b402727c4e72dc996da207c239bd67cc283eca53b140d5fd19bac921640c",
+      "real": 0.1433687120055159
+    }
+  },
+  "trajectory_coverage_v1": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/trajectory_coverage_v1/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e595/seed_42/eval/per_mutant_metrics.csv",
+      "sha256": "e78972edaf4ad9a42956e79dac9c2e76e937902148325cca85b177eb1c686952",
+      "real": 0.1591728318571335
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/trajectory_coverage_v1/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e595/seed_123/eval/per_mutant_metrics.csv",
+      "sha256": "8800ecf8381cc68c93b3ab7da42450d8044077e5cb8eaa1a3d129f422a23b4ed",
+      "real": 0.1633513165150015
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/trajectory_coverage_v1/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e595/seed_1024/eval/per_mutant_metrics.csv",
+      "sha256": "7c2cabe27a2e38bd5083f7152a24a4407d661bb94b4b473c9d7032ff3acbb559",
+      "real": 0.15825998204361116
+    }
+  },
+  "context_coverage_v1": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/context_coverage_v1/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e595/seed_42/eval/per_mutant_metrics.csv",
+      "sha256": "7e597886e3cd3b4de26ff97a8052abc7a1c206d1662a01fe13d8c47884951fca",
+      "real": 0.17142988668961656
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/context_coverage_v1/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e595/seed_123/eval/per_mutant_metrics.csv",
+      "sha256": "420ddf2277463aeab4f1cae8090165005043d335eed542a2612d0bd4ecd42745",
+      "real": 0.16815050731649592
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/context_coverage_v1/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e595/seed_1024/eval/per_mutant_metrics.csv",
+      "sha256": "dd7a8e059a9f80688aafead643d10dbaaef7b2438d5ed070394a972190c5216b",
+      "real": 0.16020120939772045
+    }
+  },
+  "ours_mechanism_coverage_v1": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_mechanism_coverage_v1/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e595/seed_42/eval/per_mutant_metrics.csv",
+      "sha256": "f4a46a2b0384f384a00edfdbe3bc36f15cc9f822dd9622c4265d8b78bec071a3",
+      "real": 0.15971674388718038
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_mechanism_coverage_v1/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e595/seed_123/eval/per_mutant_metrics.csv",
+      "sha256": "cc7cce7287d86575422aca61269d4224b66122e6f7cb52f131f46c9e2e9432d2",
+      "real": 0.15469565442837183
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_mechanism_coverage_v1/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e595/seed_1024/eval/per_mutant_metrics.csv",
+      "sha256": "904f72f6ccf87a80464db996871e994dd80c904b3aacfcfa9f8ba7e99ac7355d",
+      "real": 0.14824125638586425
+    }
+  },
+  "power": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/power/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_42/performance.csv",
+      "sha256": "2797ce9a19a7a01c08f9321bfb1169a21bc45e1a1a88508fa409040898e35756",
+      "real": 0.15029843151569366,
+      "synth": 0.2679617702960968,
+      "protocol": "a866aef5d988435587124ed0c4ed13b98da30bd220fb75ea23a85a3d94dc6726"
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/power/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_123/performance.csv",
+      "sha256": "3e451aab9c86867a1e0dc51056e7aceda460fcecbcedab88a524ba142e161358",
+      "real": 0.1656726747751236,
+      "synth": 0.2481905221939087,
+      "protocol": "dd55ca8517f294306dc80a631caa12bcf3c9f05078e9f72d8287a10622fd2a40"
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/power/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_1024/performance.csv",
+      "sha256": "24901624ce7cef8e40bd6ea302f9b6994f47d4f7b5b23b8b3cade5a381186b3a",
+      "real": 0.16947637498378754,
+      "synth": 0.2744936943054199,
+      "protocol": "d71041c3ba4f36536c99f13d55d5e4578fefbd876a294128aeb2fb786b1e916f"
+    }
+  },
+  "ours_dmced_power": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_dmced_power/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_42/performance.csv",
+      "sha256": "08080f2e89cbd1421d2cacc2250a1bd3de9c0734f13ced04f6873e9ee9e1fbde",
+      "real": 0.16441218554973602,
+      "synth": 0.27437567710876465,
+      "protocol": "a866aef5d988435587124ed0c4ed13b98da30bd220fb75ea23a85a3d94dc6726"
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_dmced_power/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_123/performance.csv",
+      "sha256": "525c45f7ad7ab2b2243fff17141220f6a2bb505a4706bf0598bdbf6bebab5c23",
+      "real": 0.1705462485551834,
+      "synth": 0.2476375848054886,
+      "protocol": "dd55ca8517f294306dc80a631caa12bcf3c9f05078e9f72d8287a10622fd2a40"
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_dmced_power/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_1024/performance.csv",
+      "sha256": "d03ad6420d39d2f630ed2d1663cfd70fc1ad23579664bdb32b12ee55a893cf76",
+      "real": 0.16609297692775726,
+      "synth": 0.2582443952560425,
+      "protocol": "d71041c3ba4f36536c99f13d55d5e4578fefbd876a294128aeb2fb786b1e916f"
+    }
+  },
+  "ours_dmced_pool": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_dmced_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_42/performance.csv",
+      "sha256": "8392ac6e74b101fbefb5fe16b1edf00aabf06512f9252648210c2e057a57e456",
+      "real": 0.18613861501216888,
+      "synth": 0.27957266569137573,
+      "protocol": "a866aef5d988435587124ed0c4ed13b98da30bd220fb75ea23a85a3d94dc6726"
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_dmced_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_123/performance.csv",
+      "sha256": "0eefe916ccc1cb7043bce8888e0f3f49a468c917a9f2cd785c2c76b2cde19473",
+      "real": 0.1748141348361969,
+      "synth": 0.25089508295059204,
+      "protocol": "dd55ca8517f294306dc80a631caa12bcf3c9f05078e9f72d8287a10622fd2a40"
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_dmced_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_1024/performance.csv",
+      "sha256": "8a3108ffbcb77f2d0cd2971df724c093bf18425dc7196e07984a9b524be49575",
+      "real": 0.1629641056060791,
+      "synth": 0.2655118405818939,
+      "protocol": "d71041c3ba4f36536c99f13d55d5e4578fefbd876a294128aeb2fb786b1e916f"
+    }
+  },
+  "ours_switch_power": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_switch_power/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_42/performance.csv",
+      "sha256": "682891f0077fb2c700c6febe46f9b031a60dbdf5618fb2d2bfe0164d6e334195",
+      "real": 0.18673402070999146,
+      "synth": 0.31237754225730896,
+      "protocol": "a866aef5d988435587124ed0c4ed13b98da30bd220fb75ea23a85a3d94dc6726"
+    }
+  },
+  "ours_switch_d2_pool": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_switch_d2_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_42/performance.csv",
+      "sha256": "b90282a783bf8011a2eaf9d5de703fed7c885a870f59f270dc0c7e4e7968443e",
+      "real": 0.16989032924175262,
+      "synth": 0.29523947834968567,
+      "protocol": "a866aef5d988435587124ed0c4ed13b98da30bd220fb75ea23a85a3d94dc6726"
+    }
+  },
+  "ours_epistemic_d05_pool": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_epistemic_d05_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_42/performance.csv",
+      "sha256": "03a91bb5eb9a8c583b3eeea765649b0a5a841c355692542dcaf820133e6c69a7",
+      "real": 0.16025616228580475,
+      "synth": 0.2682341933250427,
+      "protocol": "a866aef5d988435587124ed0c4ed13b98da30bd220fb75ea23a85a3d94dc6726"
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_epistemic_d05_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_123/performance.csv",
+      "sha256": "b0acc963ca23631fe5145f073172ef5f0ad80b6abd617189dd4f58c0796a306b",
+      "real": 0.16966170072555542,
+      "synth": 0.24790668487548828,
+      "protocol": "dd55ca8517f294306dc80a631caa12bcf3c9f05078e9f72d8287a10622fd2a40"
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_epistemic_d05_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_1024/performance.csv",
+      "sha256": "e27b7656605aff3257dbfefbc2251573c74720c46ef4d18bd16dce663bbcde3c",
+      "real": 0.18575692176818848,
+      "synth": 0.2769395411014557,
+      "protocol": "d71041c3ba4f36536c99f13d55d5e4578fefbd876a294128aeb2fb786b1e916f"
+    }
+  },
+  "ours_epistemic_d1_pool": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_epistemic_d1_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_42/performance.csv",
+      "sha256": "b442b4f5fbb85e29d51fa5ac9c7707b84b7e2f1eaf0e35517b13251835da26c3",
+      "real": 0.17602160573005676,
+      "synth": 0.2606523633003235,
+      "protocol": "a866aef5d988435587124ed0c4ed13b98da30bd220fb75ea23a85a3d94dc6726"
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_epistemic_d1_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_123/performance.csv",
+      "sha256": "8e0d22fc6bd153789745612523153bc5e57b030c9fce1266c9bc917e38ba561b",
+      "real": 0.17107835412025452,
+      "synth": 0.25030386447906494,
+      "protocol": "dd55ca8517f294306dc80a631caa12bcf3c9f05078e9f72d8287a10622fd2a40"
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_epistemic_d1_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_1024/performance.csv",
+      "sha256": "2467f7aac6285633ac0cc0b22e2a95b11e0a1576e94d565d1cc77e33ae879d50",
+      "real": 0.1907980591058731,
+      "synth": 0.2742540240287781,
+      "protocol": "d71041c3ba4f36536c99f13d55d5e4578fefbd876a294128aeb2fb786b1e916f"
+    }
+  },
+  "ours_drec_pool": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_42/performance.csv",
+      "sha256": "eef6b58315499b4b01c0cf36bb7d252e414a7744b39dda3ed7f39601588f0630",
+      "real": 0.1628083735704422,
+      "synth": 0.2549198865890503,
+      "protocol": "a866aef5d988435587124ed0c4ed13b98da30bd220fb75ea23a85a3d94dc6726"
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_123/performance.csv",
+      "sha256": "52dbbc756c177d90db02258fd4b58fc15d1cd113f8cdaa8cc8a824e51548d62f",
+      "real": 0.17300572991371155,
+      "synth": 0.24983875453472137,
+      "protocol": "dd55ca8517f294306dc80a631caa12bcf3c9f05078e9f72d8287a10622fd2a40"
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_1024/performance.csv",
+      "sha256": "7b5ad152d089f3becd4f6d376d7030535624c260f0b49c4ef352d6f4424368a5",
+      "real": 0.14830738306045532,
+      "synth": 0.2456623613834381,
+      "protocol": "d71041c3ba4f36536c99f13d55d5e4578fefbd876a294128aeb2fb786b1e916f"
+    }
+  },
+  "ours_oos_drec_pool": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_oos_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_42/performance.csv",
+      "sha256": "6adbc8cf3b57f51064edc8d010703e2674680c2a0e243090011159e867b7fe84",
+      "real": 0.17110033333301544,
+      "synth": 0.26176905632019043,
+      "protocol": "a866aef5d988435587124ed0c4ed13b98da30bd220fb75ea23a85a3d94dc6726"
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_oos_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_123/performance.csv",
+      "sha256": "d80cdb65d3f81066d140d23cb8e86e3fc8285a132c8ed026995bc47c8a11f62d",
+      "real": 0.16506461799144745,
+      "synth": 0.24467717111110687,
+      "protocol": "dd55ca8517f294306dc80a631caa12bcf3c9f05078e9f72d8287a10622fd2a40"
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_oos_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_1024/performance.csv",
+      "sha256": "dac06d427751eea2dfd7eab53203e7ab90349a4fc9634e0b188ebd7db4282895",
+      "real": 0.1623288244009018,
+      "synth": 0.25860360264778137,
+      "protocol": "d71041c3ba4f36536c99f13d55d5e4578fefbd876a294128aeb2fb786b1e916f"
+    }
+  },
+  "ours_oos_rel_drec_pool": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_oos_rel_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_42/performance.csv",
+      "sha256": "2cb91857d0d16d185f5327f3e6faab620b06a66e2527e94bbb0dad1d6fc395f1",
+      "real": 0.17273394763469696,
+      "synth": 0.29533126950263977,
+      "protocol": "a866aef5d988435587124ed0c4ed13b98da30bd220fb75ea23a85a3d94dc6726"
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_oos_rel_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_123/performance.csv",
+      "sha256": "eca677bbb0f08d4fb9d198a093be2774fae2885288f1ad4db5b2449642df0725",
+      "real": 0.20054157078266144,
+      "synth": 0.27869924902915955,
+      "protocol": "dd55ca8517f294306dc80a631caa12bcf3c9f05078e9f72d8287a10622fd2a40"
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_oos_rel_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_1024/performance.csv",
+      "sha256": "8f07dd2941109d5c8c8def728b0e2a6288fe1cef553bce2f8c74570c28560bf1",
+      "real": 0.17537085711956024,
+      "synth": 0.2928577959537506,
+      "protocol": "d71041c3ba4f36536c99f13d55d5e4578fefbd876a294128aeb2fb786b1e916f"
+    }
+  },
+  "ours_oos_pure_drec_pool": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_oos_pure_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_42/performance.csv",
+      "sha256": "5d6a071ec2b46551bd6e67ee0d344ed2a5652bcbd2694487b7946a620db450cf",
+      "real": 0.17696987092494965,
+      "synth": 0.2602418065071106,
+      "protocol": "a866aef5d988435587124ed0c4ed13b98da30bd220fb75ea23a85a3d94dc6726"
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_oos_pure_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_123/performance.csv",
+      "sha256": "0bb80803cc3f47af8da503e4305b9169b78c8e5413201ebff4af2f545fb948d3",
+      "real": 0.17768244445323944,
+      "synth": 0.2550731599330902,
+      "protocol": "dd55ca8517f294306dc80a631caa12bcf3c9f05078e9f72d8287a10622fd2a40"
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_oos_pure_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_1024/performance.csv",
+      "sha256": "a78a4f0fc4ffe18d10d92e9f53d2aa4a434d45e3bd45d3b4de906e7285814a25",
+      "real": 0.16705770790576935,
+      "synth": 0.29058700799942017,
+      "protocol": "d71041c3ba4f36536c99f13d55d5e4578fefbd876a294128aeb2fb786b1e916f"
+    }
+  },
+  "ours_hyb_pure_drec_pool": {
+    "42": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_hyb_pure_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_42/performance.csv",
+      "sha256": "4ee0a0c3b49588f37d07ecc16a99b5bab6d83a68cbef509ce4e2318836e5d14d",
+      "real": 0.17743456363677979,
+      "synth": 0.2664439082145691,
+      "protocol": "a866aef5d988435587124ed0c4ed13b98da30bd220fb75ea23a85a3d94dc6726"
+    },
+    "123": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_hyb_pure_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_123/performance.csv",
+      "sha256": "8c32ec714873b897cad68c66d4152893011363d80e090057d8338b1957295866",
+      "real": 0.1604641228914261,
+      "synth": 0.2451862096786499,
+      "protocol": "dd55ca8517f294306dc80a631caa12bcf3c9f05078e9f72d8287a10622fd2a40"
+    },
+    "1024": {
+      "path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/fno/mutation/ours_hyb_pure_drec_pool/w192_n4_m24_b128_lr0.0005_rel_l2_eps0.01_e100-100-100-100-200/seed_1024/performance.csv",
+      "sha256": "7d175f913398ab433fd123efe06e076cf9cd479ed277157f6a96aaca749ebc18",
+      "real": 0.17464616894721985,
+      "synth": 0.2755977511405945,
+      "protocol": "d71041c3ba4f36536c99f13d55d5e4578fefbd876a294128aeb2fb786b1e916f"
+    }
+  }
+}

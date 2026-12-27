@@ -46,7 +46,9 @@ from .artifacts import publish_file, write_acquisitions
 from .hggs import RoundGF
 from .hggs_full import prepare_gf
 from ..baseline.hggs_full import HGGS_DISTANCE, gf_plan
-from .selectors import RoundSelector, FIXED_UNIVERSE, WEIGHTED, training_rows
+from ..ours import compass_lite
+from ...evaluation.metrics import channel_reference_scales
+from .selectors import RoundSelector, FIXED_UNIVERSE, WEIGHTED, REFERENCE_DESIGNS, training_rows
 from .generation import GeneratedRounds, GENERATORS
 from .ogas_feedback import BreedFeedback, FeedbackDataset, OnlineOGASFeedback
 
@@ -54,7 +56,7 @@ from .ogas_feedback import BreedFeedback, FeedbackDataset, OnlineOGASFeedback
 CONTINUAL_METHODS = tuple(
     name for name, spec in METHODS.items()
     if spec.status == 'implemented' and spec.mode == 'incremental'
-) + tuple(sorted(FIXED_UNIVERSE | GENERATORS | {'peaks_regression', 'eracs_regression'}))
+) + tuple(sorted(FIXED_UNIVERSE | GENERATORS | {'peaks_regression', 'eracs_regression'} | set(REFERENCE_DESIGNS) | set(compass_lite.POOL)))
 
 
 def continual_sources():
@@ -361,11 +363,15 @@ def run_continual(
         raise ValueError(f'Unsupported continual method {method!r}; choose from {CONTINUAL_METHODS}')
     generating = method in GENERATORS
     continual = ContinualConfig(**(continual_config or {})).validate()
+    compass_lite.validate(method, pool, continual)
     full_hggs = method in HGGS_DISTANCE
     if full_hggs and (pool != 'lhs' or continual.generation_mode != 'continuous' or lhs_config is None):
         raise ValueError(f'{method} requires continuous generation with the frozen LHS specification')
     labelled_gf = full_hggs or (method == 'hggs_gf_mgs' and continual.generation_mode != 'continuous')
-    spec = Method(method, track='B' if labelled_gf else 'C') if generating else method_spec(method)
+    if method in REFERENCE_DESIGNS or method in compass_lite.POOL:
+        spec = Method(method, family='ours', mutation_only=True)
+    else:
+        spec = Method(method, track='B' if labelled_gf else 'C') if generating else method_spec(method)
     if spec.mutation_only and pool != 'mutation':
         raise ValueError(f'{method} requires mutation pool metadata; not supported on {pool}')
     if method in FIXED_UNIVERSE and continual.candidate_window == 'persistent' and continual.candidate_pool_size is not None:
@@ -516,7 +522,9 @@ def run_continual(
                     if len(shard) < int(add_n):
                         raise ValueError(f'Disjoint shard {r_idx} size {len(shard)} < round budget {int(add_n)}')
             metadata = None
-            if spec.family == 'ours':
+            if method in compass_lite.POOL:
+                metadata = compass_lite.read_metadata(cohorts.source, allowed)
+            elif spec.family == 'ours' and method not in REFERENCE_DESIGNS:
                 keys = ('candidate_metadata_json', 'overrides_json') if 'overrides_json' in cohorts.source.fields else ('candidate_metadata_json',)
                 raw = cohorts.source.read(np.arange(cohorts.source.count), keys)
                 metadata = [json.loads(str(row)) for row in raw['candidate_metadata_json']]
@@ -555,6 +563,9 @@ def run_continual(
                      if generating else None)
         selector = RoundSelector(method, final_budget-initial_budget, child_seed(cfg.seed, 'selection', 0), state_dir,
                                  initial_budget=initial_budget, candidate_window=continual.candidate_window)
+        if method in compass_lite.POOL:
+            selector.lite_prior = compass_lite.frequencies(input_view(inputs, allowed, metadata))
+            selector.lite_scales = channel_reference_scales(initial_truth).numpy()
         state_file = state_dir / 'continual_state.json'
         if state_file.exists():
             saved_state = json.loads(state_file.read_text())

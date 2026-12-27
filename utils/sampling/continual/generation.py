@@ -24,6 +24,8 @@ from budding_yeast_v2.data.systems.budding.offline_pool import simulate
 from budding_yeast_v2.utils.experiments.logging import log_event, log_stage
 from budding_yeast_v2.utils.experiments.resources import resource_slot
 from ..baseline.hggs_full import HGGS_DISTANCE
+from .lite_generation import LitePolicy
+from ..ours.compass_lite import GEN
 from ..baseline.breed import BreedConfig, BreedController
 from ..baseline.hggs import HGGSConfig, MultigridGenetic
 from ..baseline.oed import BayesianOED, OEDConfig, temporal_informativeness
@@ -41,7 +43,7 @@ from ..ours.compass import CompassConfig, CompassController
 from .continuous_domain import ContinuousBuddingDomain
 from .hggs_full import FullMGSPolicy
 
-GENERATORS = {*HGGS_DISTANCE, 'hggs_gf_mgs', 'hggs_mgs', 'ogas_round', 'oed_temporal', 'breed', 'random_generate', 'ours_compass'}
+GENERATORS = {*GEN, *HGGS_DISTANCE, 'hggs_gf_mgs', 'hggs_mgs', 'ogas_round', 'oed_temporal', 'breed', 'random_generate', 'ours_compass'}
 SIM_CHUNK_SIZE = 128
 
 
@@ -405,7 +407,7 @@ def _acquire_continuous(target, domain, store, policy, executor, directory, *,
     """Pool-free continuous synthesis + chunked parallel ODE execution with crash-resume."""
     mixed = policy.ogas or policy.breed
     full_mgs = isinstance(policy, FullMGSPolicy)
-    quota_controlled = mixed or full_mgs
+    quota_controlled = mixed or full_mgs or isinstance(policy, LitePolicy)
     attempts = policy.proposals_this_round if quota_controlled else 0
     needed = target - (policy.observed if quota_controlled else store.count)
     if full_mgs and store.count != policy.observed + sum(policy.accepted.values()):
@@ -535,7 +537,7 @@ class GeneratedRounds:
         self.oed_search_size = int(oed_search_size)
         self.bank_size = 512
         self.sim_chunk_size = SIM_CHUNK_SIZE
-        if method in ('breed', 'ours_compass', *HGGS_DISTANCE) and generation_mode != 'continuous':
+        if method in ('breed', 'ours_compass', *HGGS_DISTANCE, *GEN) and generation_mode != 'continuous':
             raise ValueError(f'{method} requires generation_mode="continuous"')
         path = directory / '_state/generation.json'
         state = json.loads(path.read_text()) if path.exists() else {}
@@ -558,7 +560,9 @@ class GeneratedRounds:
                 next_index=previous.get('next_index', 0),
             )
             policy_seed = child_seed(cfg.seed, 'generation_policy')
-            if method in HGGS_DISTANCE:
+            if method in GEN:
+                self.policy = LitePolicy(method, policy_seed, self.domain, len(initial.ids), self.oed_search_size)
+            elif method in HGGS_DISTANCE:
                 self.policy = FullMGSPolicy(policy_seed, self.domain, name=method)
             else:
                 self.policy = ContinuousPolicy(
@@ -647,6 +651,11 @@ class GeneratedRounds:
                         self.policy.refresh(_view(self.store, count=previous), None, None, target, feedback=feedback)
                     else:
                         previous_training = self.training(previous)
+                        if isinstance(self.policy, LitePolicy):
+                            metadata = tuple(json.loads(str(m)) for m in
+                                             self.store.array('candidate_metadata_json')[:previous])
+                            previous_training = replace(previous_training, inputs=replace(
+                                previous_training.inputs, metadata=metadata))
                         self.policy.refresh(previous_training.inputs, previous_training.trajectories, predictor, target)
                 if self.generation_mode == 'continuous':
                     _commit(self.directory, self.domain, self.store, self.policy)
@@ -676,6 +685,9 @@ class GeneratedRounds:
             details['available_candidates'] = extra_meta['oed_search_size']
         if self.gf:
             details['phase'] = 'mgs'
+        if isinstance(self.policy, LitePolicy):
+            details.update(self.policy.details)
+            details['reserve_used'] = self.policy.proposals_this_round - (target - previous)
         if isinstance(self.policy, FullMGSPolicy):
             details.update(self.policy.summary())
         if self.policy.ogas:
