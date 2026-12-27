@@ -24,7 +24,7 @@ width192/modes24/n4 时与 Plus 同为9,321,111个可训练参数元素（复数
 > 入口统一为 `mlp, resnet, unet, kan, transformer, mamba, deeponet, fno, wno, mwt, gnot, transolver, lno, neural_ode, sc_fno, bregman_fno, lamo, konode`。
 > 旧调制版、时序预测版和简化同名版已删除，不保留兼容别名；下方较早的 checkpoint 兼容说明仅代表历史状态。
 > 新增标准一维 U-Net；历史 CLI/调参/训练验证记录（`BASELINE_CLI_CHAIN_AUDIT_2026-10-21.md`）留存于 Git 历史。
-> 来源、适配范围及 SC-FNO 数据要求见 [当前基线清单](BASELINE_SELECTION_AUDIT.md)。
+> 来源、适配范围及 SC-FNO 数据要求见 [当时的基线清单](BASELINE_SELECTION_AUDIT.md)。
 
 > **2026-10-21 Fission监控复核**：原BIO/pattern保持不变；无pattern训练目标用-1并跳过分类交叉熵，
 > W&B按Fission自身BIO/pattern选样，显示16变量/300分钟，不套用Budding的监控编号或六分类。
@@ -179,7 +179,7 @@ GNOT 原有的异构注意力/专家门控、Transolver 原有的物理注意力
 | `lamo` | `lamo.py` | slice / Hydra / deslice，未融合 SSD 计算后端 |
 | `konode` | `konode.py` | Koopman 模式驱动演化向量场权重 |
 
-新增三类模型的输入输出、固定核心配置、参数量及 Mamba 后端边界见 [适配说明](OPERATORFREE_BASELINES_2026-10-21.md)。`width=64,n_blocks=4,V=39,P=141` 时，KAN / Transformer / Mamba 分别为 **263,680 / 171,687 / 242,343** 个参数。
+新增三类模型的输入输出、固定核心配置、参数量及 Mamba 后端边界见 [适配说明](BASELINE_SELECTION_AUDIT.md#operatorfree)。`width=64,n_blocks=4,V=39,P=141` 时，KAN / Transformer / Mamba 分别为 **263,680 / 171,687 / 242,343** 个参数。
 
 U-Net 使用 `[全部 y0, 全部 P, t]` 作为输入通道，输出所有变量轨迹。`width=64, n_blocks=4, V=39, P=141` 时共 **10,849,383** 个参数；`n_blocks` 是下采样/上采样层数。时间长度补齐至 `2**n_blocks` 的倍数并在输出裁回，不添加 FiLM、注意力或图模块。
 

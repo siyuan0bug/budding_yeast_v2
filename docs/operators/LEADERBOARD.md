@@ -8,15 +8,13 @@
 
 **状态：待启动（`Pending`，尚未执行多架构正式重训）。**
 
-后续神经算子正式横向评测须严格遵守以下统一契约（详见 [损失与评测](../shared/LOSSES_AND_PHYSICS_CONSTRAINTS.md) 与 [数据与归一化](../shared/DATASETS_AND_NORMALIZATION.md)）：
-- **数据与切分**：复用 `offline_pools/` 固定离线池（或 COMPASS 产出的固定 30k 训练集），同模型家族共享 `seed 42 / 123 / 1024` 划分与 `train-only` `log1p + Z-score` 归一化；严禁接触 `real_mutants` 或 `synth_test` 调参选模。
-- **训练损失与选模**：默认 `rel_l2_safe`（如需对比 `triple_dynamic` / `hybrid_mse_rel` / `sc_sensitivity`，须**单列损失维度**，不得只给 ours 换更优损失）；按来源池合成验证集选择最优 checkpoint。
+模型清单、预算及选模规则以[正式基线协议](PAPER_V1.md)为准。数据来源见[数据与归一化](../shared/DATASETS_AND_NORMALIZATION.md)，指标定义见[损失与评测](../shared/LOSSES_AND_PHYSICS_CONSTRAINTS.md)。不同损失或额外监督的实验单列。
+
 - **核心客观指标**：双测试集（126 株 `real_mutants` 与 5,000 条 `synth_test`）同步报告 **`bVRMSE`（含 Median / P90 / Worst-20）、`MSE`、`MAE`、`Corr`**，并附可训练参数量与单批推理延迟。
-- **标准基线边界**：`models/baselines/` 18 个标准基线（见 [基线选型审计](notes/BASELINE_SELECTION_AUDIT.md)）禁止注入原论文不存在的生物图先验或参数调制；`sc_fno` 须单列额外 Jacobian oracle 成本。
 
-### 已有锚点参考（当前新协议 `5k → 30k` `rel_l2_safe` 下标准 `fno`）
+### 历史采样结果
 
-*(注：下行为采样线已完成的 30k 持续训练标准 `fno` 锚点，供后续在同 30k 数据上替换骨干架构时作直接参考；非 100k 全量静态训练成绩。)*
+下表来自持续采样训练，仅供追溯。历史 COMPASS 结果涉及[划分重叠](../sampling/SAMPLING_DOMAIN_AUDIT.md)，不得作为正式对比。固定数据的架构主表须独立训练。
 
 | 模型 | 训练协议 / 数据规模 | 参数配置 | Real bVRMSE ↓ | Real MSE ↓ | Real MAE ↓ | Real Corr ↑ | Synth bVRMSE ↓ |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: |

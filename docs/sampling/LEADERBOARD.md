@@ -2,7 +2,9 @@
 
 ## 1. 结果与批次入口
 
-2026-12-26 的[十项基线计划](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100_lhs10/plan.json)已预览，尚无新 LHS 训练成绩。下方历史榜保留原值。已有 30k 主模型在原目录补入的新指标如下，NRMSE 报三种子均值和样本标准差。
+当前 LHS51 批次见[运行指南](GUIDE.md)和[实验目录](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_lhs51/fno/lhs/)。各项完成情况以对应的 `completion.json` 为准。
+
+旧版[十项基线计划](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100_lhs10/plan.json)仅供追溯。历史 COMPASS 三个种子存在[验证与测试重叠](SAMPLING_DOMAIN_AUDIT.md)，下方数据仅供诊断。已有 30k 主模型在原目录补入的新指标如下，NRMSE 报三种子均值和样本标准差。
 
 | 历史方法 | Real NRMSE | Mutation Test NRMSE | Real NMAE | Real 最差 10% NRMSE 均值 |
 |---|---:|---:|---:|---:|
@@ -11,13 +13,13 @@
 
 [逐种子重评](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/reeval_30k_mutation_7cdcc17_20261225/performance.csv) · [写回记录](/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/metric_writeback_20261226/manifest.json) · [字段与备份](GUIDE.md)。另两组历史 Power 损失对照仅为 10k 单种子诊断，独立报告。
 
-- **主协议结果根**：`/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/`
+- **历史 Mutation 结果根**：`/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/`
 - **批次日志与状态**：`/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/`
 - **跨会话研究主账本**：[研究交接入口](research/README.md)、[完整研究记录](research/journal.md)、[当前状态快照](research/current_state.json)、[基线权威出处](BASELINES.md)。
 
 ---
 
-## 2. 冻结 `5k → 30k` 主榜（`mutation` 域，3 种子 `42 / 123 / 1024` 均值 ± 标准差）
+## 2. 历史 `5k → 30k` 榜单（`mutation` 域，3 种子 `42 / 123 / 1024` 均值 ± 标准差）
 
 统一条件：单主 FNO（`width=192, n_blocks=4, modes=24`）、`rel_l2_safe` 损失、冻结初始 5k 归一化、10 轮 × 2,500 新增 + 100 epoch 精调（总 200 epoch / 47,000 步 WSD）、`candidate_window='disjoint_shard'`（每轮 8,500 候选）、`generation_mode='continuous'`、第 101–200 epoch 合成验证最优 checkpoint。主指标为双测试集（126 株 `real_mutants` 与 5,000 条 `synth_test`）上的客观轨迹指标 **`bVRMSE`、`MSE`、`MAE`、`Corr`**。
 
@@ -37,14 +39,14 @@
 | 12 | `oed_temporal`（CMAME 2026，T2） | 8.5k | 0.3212 ± 0.0067 | 1.811 | 0.1171 | 0.9513 | 0.2853 ± 0.0028 | **16.41** | **0.1376** | **0.9357** |
 | 13 | `ogas_round`（NeurIPS 2026，T2） | — | 0.3303 ± 0.0079 | 2.267 | 0.1283 | 0.9467 | 0.3249 ± 0.0028 | 56.71 | 0.2009 | 0.9155 |
 
-### 核心胜出幅度（`COMPASS-Clean 8.5k`，commit `549d6ca`）
+### 历史差值（`COMPASS-Clean 8.5k`，commit `549d6ca`）
 - **vs Track 1 #1 `lev_ll`**：Real bVRMSE 强 **`+3.0%`**（三种子 `3/3` 全胜：`0.2455/0.2502/0.2377` vs `0.2485/0.2540/0.2530`，单株胜率 **`83/126 = 65.9%`**）、Real MSE 降 **`-32.1%`**、Real MAE 降 **`-7.9%`**、Synth bVRMSE 强 **`+6.5%`**、每轮候选前向更低（`7,855 < 8,500`）。
 - **vs 全部 4 个 Track 2 基线**：Real bVRMSE 强 **`+14.9% ~ +26.0%`**，Real MSE 降 **`-37.6% ~ -70.2%`**，Synth bVRMSE 强 **`+8.8% ~ +21.9%`**。
 - **vs `random`**：Real bVRMSE 强 **`+6.5%`**、Real MSE 降 **`-21.3%`**、Real MAE 降 **`-8.6%`**；Synth 上在 MSE（`-7.9%`）、MAE、Corr 均反超 `random`，bVRMSE 差距收窄至 `0.0066`。
 
 ---
 
-## 3. COMPASS 单变量精简消融轨迹（同 30k 三种子协议）
+## 3. 历史 COMPASS 单变量精简消融轨迹（同 30k 三种子协议）
 
 | 阶段 / 归档目录 | 关键改动 | 每轮前向 | Real bVRMSE ↓ | Real MSE ↓ | Real MAE ↓ | Synth bVRMSE ↓ |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: |

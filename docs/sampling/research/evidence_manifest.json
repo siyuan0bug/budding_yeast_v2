@@ -84,9 +84,9 @@
       "sha256": "ea79ccfa2425ca0c1fe274eb843be12d4a7f0e4fa5bbcb34986e1316ac550e50"
     },
     {
-      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/LHS_MATCHED_51_REVIEW_2026-12-26.md",
-      "bytes": 14979,
-      "sha256": "c3b4552b787f5525a86e66713c3ca51fd49effbb1055d552d11eacd64e647b00"
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/SAMPLING_DOMAIN_AUDIT.md",
+      "bytes": 36055,
+      "sha256": "8ec34eebd8e79d9d1ca777287cff70cdfc320345fd3a04661634d09c23db58be"
     },
     {
       "path": "/data/zsy/budding_yeast/experiments/budding_sampling/summary/lhs51_input_review_20261226/real_guard_check_1226.log",
@@ -129,9 +129,14 @@
       "sha256": "11e1a0c0a371a43b7f957a4eb69c308ddbf6f061220702a54413e0c7f2f7cc97"
     },
     {
-      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/BASELINE_AUDIT_2026-12-26.md",
-      "bytes": 18237,
-      "sha256": "5802e5486c50f690cab067fd8c45ad78b09225196f087da0a234025f2f60f354"
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/BASELINE_REVIEW.md",
+      "bytes": 60520,
+      "sha256": "28a73d8f370784d4c63c7183e070eb8a8040e4c9ad366321ee2702a256bd31eb"
+    },
+    {
+      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/handoff/R35-R39.md",
+      "bytes": 114394,
+      "sha256": "c24eb6d65943bd1579756a90e2ac0ade4187fb3741669d4889b674885b12954a"
     },
     {
       "path": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/plan.json",
@@ -1125,18 +1130,8 @@
     },
     {
       "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/BASELINES.md",
-      "bytes": 12767,
-      "sha256": "ca892208d3c036d1a9956502370bb3239e3db9e4bd12855584563718016b37fe"
-    },
-    {
-      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/SAMPLING_DOMAIN_AUDIT_2026-12-25.md",
-      "bytes": 20841,
-      "sha256": "a7ff39365f20a3428bf6165cc91b75821ecce2ee6322924c412c4de01a326119"
-    },
-    {
-      "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/BASELINE_DESIGN_2026-12-25.md",
-      "bytes": 41600,
-      "sha256": "bc72df01a61d3cf334067fd83eaab1ae60dd318b80e6ea8737ae052d6551109e"
+      "bytes": 12747,
+      "sha256": "4f4c50c1c359ed8d73815fa17c360bcfc07b795308e93afe57cc3c4a99c32d05"
     },
     {
       "path": "/home/users/zsy/mydata/budding_yeast/offline_pools/lhs_matched_100000_seed42/lhs_specification.json",
@@ -1190,13 +1185,13 @@
     },
     {
       "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/GUIDE.md",
-      "bytes": 17253,
-      "sha256": "c20af339ce4fef9b33055640b76bf67abfd95f199fd213936170157010aa5225"
+      "bytes": 18617,
+      "sha256": "5b169c277c15a6447777b0344eb2095246755cec5e0bda2d403364ce3ab03648"
     },
     {
       "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/LEADERBOARD.md",
-      "bytes": 6704,
-      "sha256": "4c025fc94ffd91a69708edbad431ff6a6b2bd8b60780212eef8cd095f416f474"
+      "bytes": 6995,
+      "sha256": "6f6299b41f23fe8413c8db3428ddb71672436d9ff69923597533680cebe8e19f"
     },
     {
       "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/shared/LOSSES_AND_PHYSICS_CONSTRAINTS.md",
@@ -1274,5 +1269,5 @@
       "sha256": "3a3b2792329fa50996455007f8c35d309873f60e34aa41311edf025bd332d649"
     }
   ],
-  "updated_at": "2026-12-26T17:17:07+08:00"
+  "updated_at": "2026-12-27T08:58:40+08:00"
 }

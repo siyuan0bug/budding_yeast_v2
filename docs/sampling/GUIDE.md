@@ -1,6 +1,6 @@
 # 采样实验运行指南
 
-当前优先开展采样算法创新，沿用 LHS51 与 FNO-192。[跨架构采样兼容性审计与待办](../operators/notes/SAMPLING_COMPATIBILITY.md)已记录，暂缓实施。
+当前优先开展采样算法创新，沿用 LHS51 与 FNO-192。[跨架构采样兼容性审计与待办](../operators/GUIDE.md#sampling)已记录，暂缓实施。
 
 ## 1. 当前冻结主协议：`5k → 30k` 双轨统一持续采样（`protocol_5k_30k_100plus100`）
 
@@ -8,7 +8,7 @@
 - **优化器与归一化**：单一主 FNO 模型（`width=192, n_blocks=4, modes=24, batch_size=128`）、`rel_l2_safe` 损失、冻结初始 5k 归一化统计量、继承权重与 AdamW；WSD 学习率（10 epoch warmup `5e-5 → 5e-4`、90 epoch 恒定、100 epoch cosine 退火至 `1e-5`）；每 epoch 固定 `235` 步（总计 `47,000` 步）。主评测加载第 `101–200` epoch 合成验证最优 checkpoint。
 - **零泄露底线**：选样、归一化与选模严禁接触 `real_mutants` 或 `synth_test` 标签。
 
-- 输入隔离采用 ODE 有效输入与归一化前 float32 参数及初值两种检查。真实参考全局排除，同 seed 两域留出共同保护。合成近重复仅审计。历史 COMPASS 三个 seed 有验证和测试重合，不进入正式对比。详见[审计与处置](LHS_MATCHED_51_REVIEW_2026-12-26.md#31-加入模型输入判重后的复核)。
+- 输入隔离采用 ODE 有效输入与归一化前 float32 参数及初值两种检查。真实参考全局排除，同 seed 两域留出共同保护。合成近重复仅审计。历史 COMPASS 三个 seed 有验证和测试重合，不进入正式对比。详见[审计与处置](SAMPLING_DOMAIN_AUDIT.md#31-加入模型输入判重后的复核)。
 - 在仓库根目录、父目录已加入 PYTHONPATH 时，运行 `python scripts/maintenance/audit_sampling_overlap.py` 可从标准输出获取当前 5k 到 30k 协议的逐行 JSON。只读取输入和清单，不启动训练或求解。
 
 ### LHS-Matched-51 正式划分与队列
@@ -26,7 +26,7 @@
 - 池选 6 项共用 `disjoint_shard`，每轮从 8,500 个互不重叠的候选中选择 2,500 个。入口为 `random`、`topk`、`power`、`lcmd_ll`、`lev_ll`、`ntk_minvar_ll`。
 - 无池生成 3 项使用 `generation_mode=continuous`，入口为 `random_generate`、`breed`、`ogas_round`。
 - `hggs_full_z` 单列 35k 查询专项，GF 筛选后 5k 的 ID 可与共享初始集不同。见第 4 节。
-- 详见[正式名单与年份](BASELINES.md)及[采样域审计](SAMPLING_DOMAIN_AUDIT_2026-12-25.md)。目前 `--pool lhs` 仍指现有 141 列 LHS-Matched。本批不增加 51 列、Uniform 或 Sobol 实验。
+- 详见[正式名单与年份](BASELINES.md)及[采样域审计](SAMPLING_DOMAIN_AUDIT.md)。当前队列使用 `BUDDING_LHS51=1` 选择 LHS51。旧宽域队列的 `--pool lhs` 指 141 列 LHS-Matched，详见[历史方案](SAMPLING_DOMAIN_AUDIT.md#domain)。
 
 ## 2. 启动入口与输出布局
 
@@ -46,9 +46,12 @@ PYTHON=/home/users/zsy/.conda/envs/neuralop/bin/python
 
 **共享服务器调度**
 
-- 本队列最多 12 项，每卡最多 3 项，NTK-MinVar 在本队列内单独占卡。四种在线 ODE 任务合计最多 5 项，每项默认 2 个求解进程。两次派发至少间隔 25 秒。准备和运行使用同一把文件锁。若系统支持，子进程降低 CPU 和磁盘调度优先级。
+- 本队列硬上限为 12 项，每卡默认最多 3 项，NTK-MinVar 在本队列内单独占卡。四种在线 ODE 任务合计最多 5 项，每项默认 2 个求解进程。两次派发至少间隔 25 秒。准备和运行使用同一把文件锁。若系统支持，子进程降低 CPU 和磁盘调度优先级。
+- 运行时可在本批次目录原子替换 `runtime.json`，例如 `{"total":12,"ode":4,"per_gpu":{"0":5,"1":3,"2":3,"3":4}}`。总数上限为 12，在线生成上限为 5，单卡配置只适用于启动命令已授权的卡。每次准备派发时重读，调低限额不终止在跑任务，`total=0` 暂停派发。缺项沿用默认值，非法配置暂停派发并写入等待原因。子进程使用同一组 12 个实验槽，改变队列限额无需改动已有训练进程。
+- 候选卡先满足显存与并发限制，再按本队列进程数加 GPU 利用率百分数除以 40 的值从低到高排序，同分优先剩余显存多的卡。派发前检查实验目录锁，已被占用的任务留在队列，释放后核验完成标记。不要再为同一批次建立补充派发队列。
+- `queue_status.json` 中 running 统计已启动进程，`phase` 根据训练日志估计加载、等待、训练、采样和评测阶段，可能滞后。批次 `results.csv` 仅为验收通过的任务填写三个公共测试集的 NRMSE，每次状态变化或约 20 秒更新一次。最终应按同一冻结环境和训练配置验收。
 - 派发前检查可用内存至少 100 GiB、批次盘剩余至少 20 GiB、一分钟负载除以可见 CPU 数不超过 3.5。调度器取消额外 CPU、内存和 I/O 的 PSI some 门槛。探测异常或余量不足时 queue.log 记录 WAIT。受锁保护的数据加载并发 2，评分并发 3，常用 BLAS 和 OpenMP 各 2 线程。子进程在获取资源槽时保留 I/O full 压力检查。
-- [运行守卫](../../utils/experiments/memory_guard.py) 默认每 5 秒记录进程树、可用内存、磁盘及压力到 resources.jsonl。运行时可用内存低于 100 GiB、持续严重 I/O 堵塞或守卫异常可终止本批登记的进程组。I/O 使用 disk_correlated 策略，内存使用 available 策略。仅完成模拟调度，未做 12 项满载压测。恢复前先检查资源和日志，注意[复核报告](BASELINE_AUDIT_2026-12-26.md)记录的同目录跳过和恢复计数限制。
+- [运行守卫](../../utils/experiments/memory_guard.py) 默认每 5 秒记录进程树、可用内存、磁盘及压力到 resources.jsonl。运行时可用内存低于 100 GiB、持续严重 I/O 堵塞或守卫异常可终止本批登记的进程组。I/O 使用 disk_correlated 策略，内存使用 available 策略。仅完成模拟调度，未做 12 项满载压测。恢复前先检查资源和日志，注意[复核报告](BASELINE_REVIEW.md#audit)记录的同目录跳过和恢复计数限制。
 
 - **统一结果路径**（`utils/sampling/layout.py`）：
   `/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/<pool>/<method>_continual_rounds/<profile>/seed_<seed>/`

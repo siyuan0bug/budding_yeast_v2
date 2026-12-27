@@ -7,10 +7,7 @@
 
 统一生成入口为 `python data/generate.py ...`，核心实现位于 `data/systems/`：`generation.py` 管 CLI 和执行，`dataset_io.py` 管导出，`contracts.py` 管数据结构，`registry.py` 管系统与 recipe 注册；具体配置在 `systems/budding/recipes.py` 与 `systems/fission/recipes.py`，采样算法在各自的 `samplers/`。
 
-- **当前冻结 `5k → 30k` 主实验直接复用的 100k 离线完整池**（无需重新生成）：
-  - `/home/users/zsy/mydata/budding_yeast/offline_pools/mutation_100000_seed42_numerical_qc/dataset.json`
-  - `/home/users/zsy/mydata/budding_yeast/offline_pools/lhs_matched_100000_seed42_numerical_qc/dataset.json`
-  - 共享切分位于 `experiments/budding_sampling/shared/pool100k_5k_30k_100plus100/seed_{42,123,1024}/`（详见 [数据与归一化指南](DATASETS_AND_NORMALIZATION.md)）。
+- 当前 5k → 30k 实验直接复用 Mutation 和 LHS51 两个 100k 离线池，无需重新生成。池路径、共享划分与旧宽域目录见[数据规范](DATASETS_AND_NORMALIZATION.md)，启动选项见[采样指南](../sampling/GUIDE.md)。
 - 根目录原始 31 个旧生成/LHS 脚本仍原地保留作参考保护，生产代码不依赖它们。
 
 ## 文件名

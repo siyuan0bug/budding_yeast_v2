@@ -1,6 +1,6 @@
 # 采样算法科研接手入口（Track A: Sampling）：Codex / Antigravity / 人工
 
-此文件是**路线一（采样算法 COMPASS，`R01–R34l`）**的稳定导航和接手规则，与 [路线二（神经算子）接手入口](../../operators/research/README.md) 彼此独立。适用于能访问同一服务器文件系统的agent；另一台机器/另一份checkout必须另外同步本目录记录，聊天历史与Git仓库本身不会自动同步机械盘结果。
+此文件是**路线一（采样算法 COMPASS，`R01+`）**的稳定导航和接手规则，与 [路线二（神经算子）接手入口](../../operators/research/README.md) 彼此独立。适用于能访问同一服务器文件系统的agent；另一台机器/另一份checkout必须另外同步本目录记录，聊天历史与Git仓库本身不会自动同步机械盘结果。
 
 ## 唯一研究记录与当前状态
 
@@ -8,7 +8,7 @@
 - [研究记录](journal.md)：R01起的假设、对照、关键观察、局限及决策链；负结果保留。
 - [证据版本清单](evidence_manifest.json)：被引用报告的路径、SHA256。哈希不替代科学核验。
 - [正式结果导航](../LEADERBOARD.md)：baseline、多seed与历史协议入口。
-- [双 Agent 交接信箱](handoff/README.md)：Astra (`*_proposal.md`) × Antigravity (`*_report.md`) 轻量协作目录（规范见 [DUAL_AGENT_HANDOFF.md](../../shared/DUAL_AGENT_HANDOFF.md)）。
+- [双 Agent 交接规则](#handoff)
 
 本目录记录是单一事实来源，禁止在平台各自的memory中维护互相冲突的“最新状态”。本目录的研究记录、状态与证据索引可以随仓库纳入版本管理；机械盘原始实验结果不自动随Git同步。当前未自动提交任何更改。
 
@@ -38,3 +38,11 @@
 > 请在仓库`/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2`继续**采样算法（Track A）**科研。先读取AGENTS.md和docs/sampling/research/README.md，再读其中的当前状态、研究记录最新条目与证据。先核实进程、结果及未提交代码；区分已完成事实、历史建议和未验证想法。不要依赖聊天摘要重复启动已结束研究，不更改固定生物规则/正式协议，不使用real来调整选样。行动后写回同一研究记录和状态文件。
 
 不同平台是否自动读取AGENTS.md取决于它们的配置；不要假定只创建文件就一定会被遵守，首次切换时应显式给出以上提示。
+
+<a id="handoff"></a>
+
+## 双 Agent 交接（R35+）
+
+[R35–R39 提案和报告](handoff/R35-R39.md) · [R40 提案](handoff/R40_proposal.md)
+
+Astra 在本路线的 `handoff/<ID>_proposal.md` 写提案。Antigravity 在 `handoff/<ID>_report.md` 回传结果，并同步更新 [journal.md](journal.md)、[current_state.json](current_state.json) 和[榜单](../LEADERBOARD.md)。首次交接时如无 `handoff/` 目录，随提案创建。角色分工和模板见[协作规范](../../shared/DUAL_AGENT_HANDOFF.md)。

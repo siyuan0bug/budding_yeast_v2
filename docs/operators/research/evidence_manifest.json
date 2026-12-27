@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
   "track": "operators",
-  "updated_at": "2026-12-27T02:12:00+08:00",
+  "updated_at": "2026-12-27T08:46:07+08:00",
   "note": "Verified paths and SHA256 hashes for Track B (Neural Operators) historical audits and baseline alignment evidence. Hashes do not replace scientific verification.",
   "artifacts": [
-    {"id": "M04_configuration", "stage": "M04", "description": "paper_v1 configuration", "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/operators/notes/PAPER_V1.md", "exists_verified": true, "sha256": "118f1213057b6814df151b73c723d593aa179d43fb1a4c4539263c1c938e45af"},
+    {"id": "M04_configuration", "stage": "M04", "description": "paper_v1 configuration", "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/operators/PAPER_V1.md", "exists_verified": true, "sha256": "8ee06f8d7f42c2892a4bf4d725f2009dfc4390c0fb8216ae860a7ab1b2daecff"},
     {"id": "M04_sources", "stage": "M04", "description": "paper_v1 sources", "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/models/baselines/_upstream/paper_v1_sources.json", "exists_verified": true, "sha256": "b400b0de789e5e87302a829608301634415471621615c786a5d7f1310ac3ceef"},
     {"id": "M04_comparisons", "stage": "M04", "description": "paper_v1 comparisons", "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/tests/check_paper_upstream.py", "exists_verified": true, "sha256": "1e393de48f68ca414161f79395b2fb16d5167e8dd592a9362fae5a00c874cbc7"},
     {"id": "M04_precision_probe", "stage": "M04", "description": "M04 paper_v1 precision_probe", "path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/scripts/analysis/check_paper_precision.py", "exists_verified": true, "sha256": "c6f0624b6a8ef33cf9fbde538d23c16c8fb5134419ef6d28d15b341efd34582c"},

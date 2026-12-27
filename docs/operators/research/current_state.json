@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "track": "operators",
-  "updated_at": "2026-12-27T02:28:53+08:00",
+  "updated_at": "2026-12-27T08:45:37+08:00",
   "last_updated_by": "Codex",
   "canonical_journal": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/operators/research/journal.md",
   "leaderboard": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/operators/LEADERBOARD.md",
@@ -17,7 +17,7 @@
       "laplace_no", "fnox", "hp_fnox", "hp_fnoc", "saot", "coevol_no", "kano",
       "neural_ode", "sc_fno", "bregman_fno", "lamo", "konode"
     ],
-    "selected_neural_baselines_doc": "docs/operators/notes/PAPER_V1.md",
+    "selected_neural_baselines_doc": "docs/operators/PAPER_V1.md",
     "selected_neural_baselines_count": 9,
     "selected_configuration_count": 10,
     "selected_neural_baselines": [
@@ -76,7 +76,8 @@
       "Optional analytical marker readout ablation"
     ]
   },
-  "cross_architecture_sampling": {"status": "deferred", "current_priority": "sampling algorithm research with FNO-192", "notes": "docs/operators/notes/SAMPLING_COMPATIBILITY.md"},
+  "capacity_proposal": {"status": "proposed_only", "notes": "docs/operators/PAPER_V1.md"},
+  "cross_architecture_sampling": {"status": "deferred", "current_priority": "sampling algorithm research with FNO-192", "notes": "docs/operators/GUIDE.md"},
   "next_proposal": {
     "id": "M04",
     "status": "pending_formal_benchmark_approval",

@@ -23,4 +23,4 @@
 
 - FEDONet (Sojitra et al.), [Burgers notebook, cell 0](https://github.com/as26101999/Fourier-Embedded-DeepONets/blob/3edddef818d5f6a295a3d8a783be676819b0b843/Burgers/Burgers_number_of_training_samples.ipynb). Independent 1D time adaptation with fixed Gaussian Fourier features and per-variable coefficients.
 - DeepONet uses the activated trunk in deeponet/seq2seq/learner/nn/deeponet.py. hpFNOx follows the full-spectrum affine decoder and shared local-input shift in hpFNOx/models.py, with a compressed latent space and tied normalization affine. CoEvol-NO follows the NS branch initialization and stochastic depth with a multivariate adaptation of coevol_no/wrapper.py.
-- [Source hashes](../_upstream/paper_v1_sources.json) and [configuration and validation scope](../../../docs/operators/notes/PAPER_V1.md). External repositories are needed only for author comparisons.
+- [Source hashes](../_upstream/paper_v1_sources.json) and [configuration and validation scope](../../../docs/operators/PAPER_V1.md). External repositories are needed only for author comparisons.

@@ -2,9 +2,9 @@
 
 ## 本轮采用的 10 个对照
 
-[逐方法源码与数值复核](BASELINE_AUDIT_2026-12-26.md)记录了 Breed 训练批次反馈、OGAS 论文与仓库差异、HGGS 编码及[正式验收](../../scripts/launch/round_evidence.py)。
+[逐方法源码与数值复核](BASELINE_REVIEW.md#audit)记录了 Breed 训练批次反馈、OGAS 论文与仓库差异、HGGS 编码及[正式验收](../../scripts/launch/round_evidence.py)。
 
-2026-12-25 确认 **6 个池选 + 3 个连续生成 + 1 个 HGGS 专项**。COMPASS 另列。两个随机对照分别控制候选池和在线生成的影响。详见[训练与预算协议](BASELINE_DESIGN_2026-12-25.md)、[采样域审计](SAMPLING_DOMAIN_AUDIT_2026-12-25.md)和[运行指南](GUIDE.md)。
+2026-12-25 确认 **6 个池选 + 3 个连续生成 + 1 个 HGGS 专项**。COMPASS 另列。两个随机对照分别控制候选池和在线生成的影响。详见[训练与预算协议](BASELINE_REVIEW.md#design)、[采样域审计](SAMPLING_DOMAIN_AUDIT.md#domain)和[运行指南](GUIDE.md)。
 
 | 分组 | 论文表名 | CLI 方法 | 来源与发表时间 | 本项目的比较对象 |
 |---|---|---|---|---|
@@ -50,7 +50,7 @@
 
 ---
 
-本轮新增池选方法 `ntk_minvar_ll` 采用 tNTK 论文的普通 NTK 对照，按 FNO 末层输出求和。已完成 CPU 小池核验，迹核已通过末轮规模合成输入 GPU 复测。历史冻结清单不变。详见 [设计说明](BASELINE_DESIGN_2026-12-25.md)。
+本轮新增池选方法 `ntk_minvar_ll` 采用 tNTK 论文的普通 NTK 对照，按 FNO 末层输出求和。已完成 CPU 小池核验，迹核已通过末轮规模合成输入 GPU 复测。历史冻结清单不变。详见 [设计说明](BASELINE_REVIEW.md#design)。
 
 ## 2. Track 2：无候选池主动查询合成基线（4 项 + 本方法）
 
@@ -70,7 +70,7 @@
 
 GF 的近邻和距离分母统一使用训练粗池的 Z-score 坐标。保留 `hggs_full` 作为作者原始物理距离对照。
 
-保留旧 `hggs_gf_mgs` 和 `hggs_mgs`。新入口使用 10k LHS 粗池真值做五邻居边界筛选（2k）和五次高残差补选（每次 600）。新初始化的 FNO 从 GF 保留的 5k 起步，进行 10 轮 GMM 分层遗传生成，每轮 2,500。最终训练 30k，需 35k 个唯一成功标签。与 30k 查询主表分开统计。详见 [实验设计第 4.4 节](BASELINE_DESIGN_2026-12-25.md) 和 [运行指南](GUIDE.md)。
+保留旧 `hggs_gf_mgs` 和 `hggs_mgs`。新入口使用 10k LHS 粗池真值做五邻居边界筛选（2k）和五次高残差补选（每次 600）。新初始化的 FNO 从 GF 保留的 5k 起步，进行 10 轮 GMM 分层遗传生成，每轮 2,500。最终训练 30k，需 35k 个唯一成功标签。与 30k 查询主表分开统计。详见 [实验设计第 4.4 节](BASELINE_REVIEW.md#design) 和 [运行指南](GUIDE.md)。
 
 ## 3. 历史批次的补充与附录方法
 
