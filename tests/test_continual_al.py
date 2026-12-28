@@ -356,7 +356,8 @@ def test_30k_cluster_representatives_use_final_budget(tmp_path, monkeypatch):
     assert sorted(reps) == list(range(24))
 
 
-@pytest.mark.parametrize('method', ['compass_lite_pool', 'compass_lite_pool_perm', 'ours_reference_uniform', 'ours_reference_design', 'random', 'power', 'lev_ll', 'lev_input', 'physics_pre_power', 'clustering_sensitivity', 'low_rank'])
+@pytest.mark.parametrize('method', ['compass_r57_pool', 'compass_r57_tv_only', 'compass_r57_perm_i',
+                                    'compass_lite_pool', 'compass_lite_pool_perm', 'ours_reference_uniform', 'ours_reference_design', 'random', 'power', 'lev_ll', 'lev_input', 'physics_pre_power', 'clustering_sensitivity', 'low_rank'])
 def test_disjoint_shard_track1_respects_seed_random_order_and_strict_label_budget(tmp_path, method):
     source, _ = make_pool(tmp_path / 'pool', count=60)
     cfg = replace(config(), budgets=(4, 12), epochs=(1, 4), warmup=(0, 0), batch_size=4)

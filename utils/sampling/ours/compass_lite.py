@@ -9,10 +9,12 @@ from scipy.stats import rankdata
 from budding_yeast_v2.data.systems.budding.parameters import PARAM_KEYS
 from ..contracts import PoolInputs
 from .compass_abc.proposal import units
+from . import compass_r57
 from .compass_abc.references import build_panel
 from .compass_abc.scoring import score
 
 POOL = {'compass_lite_pool': False, 'compass_lite_pool_perm': True}
+POOL_METHODS = set(POOL) | set(compass_r57.METHODS)
 GEN = {'compass_lite_generate': False, 'compass_lite_generate_perm': True}
 BACKGROUND = PARAM_KEYS.index('mdt')
 
@@ -47,7 +49,7 @@ def frequencies(view):
                    for e in describe(p, m)[1])
 
 
-def _predict(panels, predictor, scales, scores):
+def _predict(panels, predictor, scales, scores, tv=None):
     # Bound peak memory even with many different doses. IDs are local to inference.
     lookup, params, initial, index = {}, [], [], []
     for panel in panels.values():
@@ -62,14 +64,20 @@ def _predict(panels, predictor, scales, scores):
         index.append(row)
     batch = PoolInputs(np.arange(len(params)), params, initial)
     out, offset = [], 0
-    for start, value in predictor.batches(batch, physical=True):
+    variation = []
+    for start, value in predictor.batches(batch, physical=tv is None):
         if start != offset:
             raise ValueError('Out-of-order reference predictions')
+        if tv is not None:
+            value, batch_tv = compass_r57.decode_with_tv(predictor.normalization, value)
+            variation.append(batch_tv)
         out.append(np.asarray(value))
         offset += len(value)
     if offset != len(params):
         raise ValueError('Missing reference predictions')
     scores[list(panels)] = score('A', np.concatenate(out)[index], scales)
+    if tv is not None:
+        tv[list(panels)] = np.concatenate(variation)[np.asarray(index)[:, -1]]
     return offset
 
 
@@ -115,11 +123,12 @@ def draw(groups, edges, scores, prior, history, count, seed, permute):
         for g, rows in ids.items()])
 
 
-def select(view, train_inputs, predictor, scales, prior, count, seed, permute):
+def select(view, train_inputs, predictor, scales, prior, count, seed, permute, *, variant=None):
     if not 0 < count <= len(view.ids) or len(np.unique(view.ids)) != len(view.ids):
         raise ValueError('Invalid candidate budget or duplicate IDs')
     groups, edges, reasons = [], [], Counter()
     scores = np.zeros(len(view.ids))
+    tv = np.full(len(view.ids), np.nan) if variant is not None else None
     pending = defaultdict(dict)
     calls = 0
     for i, (p, y, meta) in enumerate(zip(view.params, view.initial, view.metadata, strict=True)):
@@ -132,19 +141,24 @@ def select(view, train_inputs, predictor, scales, prior, count, seed, permute):
             block = pending[len(panel.params)]
             block[i] = panel
             if len(block) >= 128:
-                calls += _predict(block, predictor, scales, scores)
+                calls += _predict(block, predictor, scales, scores, tv)
                 block.clear()
     for block in pending.values():
         if block:
-            calls += _predict(block, predictor, scales, scores)
+            calls += _predict(block, predictor, scales, scores, tv)
+    diagnostics = {}
+    if variant is not None:
+        if permute:
+            raise ValueError('R57 only permits interaction permutation')
+        scores, diagnostics = compass_r57.combine(groups, scores, tv, seed, variant)
     idx, info = draw(groups, edges, scores, prior, frequencies(train_inputs), count, seed, permute)
-    info.update(reference_status=dict(reasons), inference_rows=calls, available_candidates=len(view.ids),
+    info.update(diagnostics, reference_status=dict(reasons), inference_rows=calls, available_candidates=len(view.ids),
                 matched_selected=sum(groups[i][-1] for i in idx))
     return idx, info
 
 
 def validate(method, pool, config):
-    if method in POOL or method in GEN:
+    if method in POOL_METHODS or method in GEN:
         if pool != 'mutation' or config.candidate_window != 'disjoint_shard' or config.candidate_pool_size is not None:
             raise ValueError('COMPASS-Lite requires full disjoint mutation shards')
         if method in GEN and config.generation_mode != 'continuous':

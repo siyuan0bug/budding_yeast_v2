@@ -13,7 +13,9 @@ from budding_yeast_v2.utils.sampling.layout import RESULTS, experiment_directory
 from budding_yeast_v2.utils.sampling.ours.compass_lite import POOL, GEN, validate
 
 
-def plan():
+def plan(*, r57=False):
+    from budding_yeast_v2.utils.sampling.ours.compass_r57 import METHODS
+    methods = tuple(METHODS) if r57 else (*POOL, *GEN)
     schedule = RESULTS/'batches/common_rounds_5k_30k_100plus100_lhs10_lhs51/schedule.json'
     output = RESULTS/'protocol_5k_30k_100plus100_lhs51'
     if json.loads(schedule.read_text()) != SCHEDULE:
@@ -37,7 +39,7 @@ def plan():
                     not np.array_equal(order[:5000], z['initial']) or set(order) != set(z['candidates']) or
                     set(order).intersection(np.r_[z['validation'], z['test']])):
                 raise ValueError('Unexpected mutation split')
-        for method in (*POOL, *GEN):
+        for method in methods:
             if method not in CONTINUAL_METHODS:
                 raise ValueError(method)
             validate(method, 'mutation', cfg)
@@ -51,4 +53,7 @@ def plan():
 
 
 if __name__ == '__main__':
-    print(json.dumps(plan(), indent=2))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--r57', action='store_true', help='Check the nine R57 pool jobs instead of R56')
+    print(json.dumps(plan(r57=parser.parse_args().r57), indent=2))

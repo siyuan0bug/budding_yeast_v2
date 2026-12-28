@@ -11,6 +11,9 @@
 - 输入隔离采用 ODE 有效输入与归一化前 float32 参数及初值两种检查。真实参考全局排除，同 seed 两域留出共同保护。合成近重复仅审计。历史 COMPASS 三个 seed 有验证和测试重合，不进入正式对比。详见[审计与处置](SAMPLING_DOMAIN_AUDIT.md#31-加入模型输入判重后的复核)。
 - 在仓库根目录、父目录已加入 PYTHONPATH 时，运行 `python scripts/maintenance/audit_sampling_overlap.py` 可从标准输出获取当前 5k 到 30k 协议的逐行 JSON。只读取输入和清单，不启动训练或求解。
 
+### R57 池选
+[实验设计与诊断](research/handoff/R57_report.md)。执行 `PYTHONPATH="$PWD/.." python scripts/launch/plan_compass_lite.py --r57` 检查三个 seed 的九项配置。仅打印计划和 dry-run 命令。省略该选项仍为 R56。
+
 ### R56 COMPASS-Lite
 
 [四组实验与验证边界](research/handoff/R56_report.md)。仅用于 Ours 的 Mutation 实验。仓库根目录执行下列命令会检查三组冻结划分并打印 12 项计划及配置检查命令，不启动训练。结果按方法和 seed 分开保存在 `protocol_5k_30k_100plus100_lhs51/fno/mutation/` 下。

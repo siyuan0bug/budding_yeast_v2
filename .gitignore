@@ -53,6 +53,7 @@ htmlcov/
 !/tests/check_paper_upstream.py
 !/tests/test_new_neural_baselines.py
 !/tests/test_compass_lite.py
+!/tests/test_compass_r57.py
 /scripts/analysis/outputs/
 /scripts/*
 !/scripts/analysis/

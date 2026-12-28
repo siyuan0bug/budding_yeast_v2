@@ -56,7 +56,7 @@ from .ogas_feedback import BreedFeedback, FeedbackDataset, OnlineOGASFeedback
 CONTINUAL_METHODS = tuple(
     name for name, spec in METHODS.items()
     if spec.status == 'implemented' and spec.mode == 'incremental'
-) + tuple(sorted(FIXED_UNIVERSE | GENERATORS | {'peaks_regression', 'eracs_regression'} | set(REFERENCE_DESIGNS) | set(compass_lite.POOL)))
+) + tuple(sorted(FIXED_UNIVERSE | GENERATORS | {'peaks_regression', 'eracs_regression'} | set(REFERENCE_DESIGNS) | set(compass_lite.POOL_METHODS)))
 
 
 def continual_sources():
@@ -368,7 +368,7 @@ def run_continual(
     if full_hggs and (pool != 'lhs' or continual.generation_mode != 'continuous' or lhs_config is None):
         raise ValueError(f'{method} requires continuous generation with the frozen LHS specification')
     labelled_gf = full_hggs or (method == 'hggs_gf_mgs' and continual.generation_mode != 'continuous')
-    if method in REFERENCE_DESIGNS or method in compass_lite.POOL:
+    if method in REFERENCE_DESIGNS or method in compass_lite.POOL_METHODS:
         spec = Method(method, family='ours', mutation_only=True)
     else:
         spec = Method(method, track='B' if labelled_gf else 'C') if generating else method_spec(method)
@@ -522,7 +522,7 @@ def run_continual(
                     if len(shard) < int(add_n):
                         raise ValueError(f'Disjoint shard {r_idx} size {len(shard)} < round budget {int(add_n)}')
             metadata = None
-            if method in compass_lite.POOL:
+            if method in compass_lite.POOL_METHODS:
                 metadata = compass_lite.read_metadata(cohorts.source, allowed)
             elif spec.family == 'ours' and method not in REFERENCE_DESIGNS:
                 keys = ('candidate_metadata_json', 'overrides_json') if 'overrides_json' in cohorts.source.fields else ('candidate_metadata_json',)
@@ -563,7 +563,7 @@ def run_continual(
                      if generating else None)
         selector = RoundSelector(method, final_budget-initial_budget, child_seed(cfg.seed, 'selection', 0), state_dir,
                                  initial_budget=initial_budget, candidate_window=continual.candidate_window)
-        if method in compass_lite.POOL:
+        if method in compass_lite.POOL_METHODS:
             selector.lite_prior = compass_lite.frequencies(input_view(inputs, allowed, metadata))
             selector.lite_scales = channel_reference_scales(initial_truth).numpy()
         state_file = state_dir / 'continual_state.json'
