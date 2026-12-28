@@ -15,7 +15,8 @@ from .compass_abc.scoring import score
 
 POOL = {'compass_lite_pool': False, 'compass_lite_pool_perm': True}
 POOL_METHODS = set(POOL) | set(compass_r57.METHODS)
-GEN = {'compass_lite_generate': False, 'compass_lite_generate_perm': True}
+R58 = "compass_r58_generate"
+GEN = {R58: False, 'compass_lite_generate': False, 'compass_lite_generate_perm': True}
 BACKGROUND = PARAM_KEYS.index('mdt')
 
 

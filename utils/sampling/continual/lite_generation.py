@@ -6,7 +6,7 @@ import numpy as np
 from ...evaluation.metrics import channel_reference_scales
 from ..contracts import PoolInputs, QueriedTraining
 from ..ours.compass_abc.proposal import labeled_feedback, units
-from ..ours.compass_lite import GEN, describe, select
+from ..ours.compass_lite import GEN, R58, describe, select
 
 
 class LitePolicy:
@@ -59,7 +59,8 @@ class LitePolicy:
         plan, view, prior = self._bank(weights, rng)
         scales = channel_reference_scales(truth[:self.initial]).numpy()
         idx, info = select(view, inputs, predictor, scales, prior, target - n,
-                           int(rng.integers(2**32)), GEN[self.name])
+                           int(rng.integers(2**32)), GEN[self.name],
+                           variant='itv' if self.name == R58 else None)
         reserve = rng.permutation(np.setdiff1d(view.ids, idx))
         self.plan = [plan[i] for i in np.concatenate((idx, reserve))]
         self.details = dict(info, legal_proposals=self.domain.counts['prior_proposals'] - before,

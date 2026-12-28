@@ -71,6 +71,12 @@ def test_lite_generate_resume_and_reserve(tmp_path, monkeypatch, method):
     records = [s['selection']['diagnostics'] for s in result['stage_records'][:2]]
     assert [r['reserve_used'] for r in records] == [1,0]
     assert all(r['permuted'] == GEN[method] for r in records)
+    assert all(r['feedback_source'] == 'current_labeled_loss' for r in records)
+    if method == 'compass_r58_generate':
+        assert all(r['score_variant'] == 'itv' and r['tv_space'] == 'normalized'
+                   and not r['interaction_permuted'] for r in records)
+    else:
+        assert all('score_variant' not in r for r in records)
     with pytest.raises(ValueError):
         validate(method, 'lhs', ContinualConfig(**schedule))
 
