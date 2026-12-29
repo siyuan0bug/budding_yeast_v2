@@ -72,8 +72,9 @@ def test_lite_generate_resume_and_reserve(tmp_path, monkeypatch, method):
     assert [r['reserve_used'] for r in records] == [1,0]
     assert all(r['permuted'] == GEN[method] for r in records)
     assert all(r['feedback_source'] == 'current_labeled_loss' for r in records)
-    if method == 'compass_r58_generate':
-        assert all(r['score_variant'] == 'itv' and r['tv_space'] == 'normalized'
+    expected = {'compass_r58_generate': 'itv', 'compass_r59_generate_tv_only': 'tv'}
+    if method in expected:
+        assert all(r['score_variant'] == expected[method] and r['tv_space'] == 'normalized'
                    and not r['interaction_permuted'] for r in records)
     else:
         assert all('score_variant' not in r for r in records)

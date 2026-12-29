@@ -44,3 +44,13 @@ def test_only_full_mutation_shards(method):
     lite.validate(method, 'mutation', cfg)
     with pytest.raises(ValueError):
         lite.validate(method, 'lhs', cfg)
+
+
+def test_r59_ignores_interaction_while_retaining_template_and_tv():
+    method = 'compass_r59_generate_tv_only'
+    assert lite.GEN[method] is False
+    groups = [(90, 2, True)]*3 + [(90, 2, False)]
+    tv = np.array([3., 1., 2., np.nan])
+    for interaction in (np.arange(4.), np.arange(4.)[::-1]):
+        scores, _ = combine(groups, interaction, tv, 42, lite.GEN_SCORES[method])
+        np.testing.assert_allclose(scores, [5/6, 1/6, 1/2, 0.])

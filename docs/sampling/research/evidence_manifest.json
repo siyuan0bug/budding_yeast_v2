@@ -3,6 +3,12 @@
   "verified_at": "2026-12-01T16:30:21+08:00",
   "scope": "Cited evidence document snapshots; SHA256 records file identity, not scientific validity. Training/simulation activity is recorded per experiment.",
   "evidence": [
+    {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/scratch/probes/r58/review.txt", "bytes": 3261, "sha256": "ce0a4d1cbb36e80c3e44223947ce03bcb7740ee336d72ed77e92d8f293da0757"},
+    {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/scratch/probes/r58/review.py", "bytes": 3684, "sha256": "2042d19617096c47b75a21133b39663c0361d73ed48e57a7563db0918ff427b5"},
+    {"path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_lhs51/fno/mutation/compass_r58_generate_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_1024/completion.json", "bytes": 90447, "sha256": "d212f67bfefea8624ee4f1f00c660da68309305ddc5c972a305c2d917f40eb42"},
+    {"path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_lhs51/fno/mutation/compass_r58_generate_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_42/completion.json", "bytes": 90247, "sha256": "704f884743002e2d4afe754643a4a9e7a70dc3adcdb2fa52b0b58ea376a4ab15"},
+    {"path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100_lhs51/fno/mutation/compass_r58_generate_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200/seed_123/completion.json", "bytes": 90435, "sha256": "6b09f4a39afceb7dfb2c98a999b373e8c4c9a542cd34f50f1e3c3afc6967698f"},
+    {"path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/r58_d050fe9/plan.json", "bytes": 2618, "sha256": "a1384794d2a39cc8396be43ae6a2ed8ffca9a4531ed5be7b248491cdb7486836"},
     {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/scripts/launch/plan_compass_lite.py", "bytes": 3498, "sha256": "ec1afe2bf349f1cba9f0060fa8dab24a23d48d503692d00ce6ec1b4088e314db"},
     {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/utils/sampling/ours/compass_lite.py", "bytes": 7441, "sha256": "aca2dad41fda3ffeb8838a3c31c3c5b337eaee8ee68ce297d0664be49e54c94e"},
     {"path": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/utils/sampling/continual/lite_generation.py", "bytes": 4610, "sha256": "e652335d24d7244dd4206c200d1b26e47a59f68ea37cb5770a3a84b46982d9eb"},

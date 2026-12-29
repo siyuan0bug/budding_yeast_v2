@@ -11,6 +11,10 @@
 - 输入隔离采用 ODE 有效输入与归一化前 float32 参数及初值两种检查。真实参考全局排除，同 seed 两域留出共同保护。合成近重复仅审计。历史 COMPASS 三个 seed 有验证和测试重合，不进入正式对比。详见[审计与处置](SAMPLING_DOMAIN_AUDIT.md#31-加入模型输入判重后的复核)。
 - 在仓库根目录、父目录已加入 PYTHONPATH 时，运行 `python scripts/maintenance/audit_sampling_overlap.py` 可从标准输出获取当前 5k 到 30k 协议的逐行 JSON。只读取输入和清单，不启动训练或求解。
 
+### R59 生成式 TV 消融
+
+`PYTHONPATH="$PWD/.." python scripts/launch/plan_compass_lite.py --r59` 输出三个预检命令。对照 R58，仅将组内评分替换为 TV，匹配失败回退、参考前向和反馈生成不变。详见 [R59](research/journal.md#r59)。
+
 ### R58 反馈生成
 
 在仓库根目录执行 `PYTHONPATH="$PWD/.." python scripts/launch/plan_compass_lite.py --r58` 检查三个 seed 的冻结协议并输出 dry-run 命令。仅用于 Ours 的 Mutation 域。设计及验收见 [R58 记录](research/journal.md#r58)。

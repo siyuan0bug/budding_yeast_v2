@@ -1,4 +1,4 @@
-"""Print a checked R56, R57 or R58 experiment matrix. Never starts training."""
+"""Print a checked R56–R59 experiment matrix. Never starts training."""
 import json
 import shlex
 import sys
@@ -10,18 +10,20 @@ from budding_yeast_v2.scripts.launch.common_rounds_30k import SCHEDULE, SEEDS
 from budding_yeast_v2.scripts.launch.prepare_lhs51 import DEST
 from budding_yeast_v2.utils.sampling.continual import CONTINUAL_METHODS, ContinualConfig
 from budding_yeast_v2.utils.sampling.layout import RESULTS, experiment_directory
-from budding_yeast_v2.utils.sampling.ours.compass_lite import POOL, GEN, R58, validate
+from budding_yeast_v2.utils.sampling.ours.compass_lite import POOL, GEN, GEN_SCORES, R58, R59, validate
 
 
-def plan(*, r57=False, r58=False):
+def plan(*, r57=False, r58=False, r59=False):
     from budding_yeast_v2.utils.sampling.ours.compass_r57 import METHODS
-    if r57 and r58:
+    if sum((r57, r58, r59)) > 1:
         raise ValueError('Select one experiment matrix')
-    methods = (*POOL, *(name for name in GEN if name != R58))
+    methods = (*POOL, *(name for name in GEN if name not in GEN_SCORES))
     if r57:
         methods = tuple(METHODS)
     elif r58:
         methods = (R58,)
+    elif r59:
+        methods = (R59,)
     schedule = RESULTS/'batches/common_rounds_5k_30k_100plus100_lhs10_lhs51/schedule.json'
     output = RESULTS/'protocol_5k_30k_100plus100_lhs51'
     if json.loads(schedule.read_text()) != SCHEDULE:
@@ -62,6 +64,7 @@ if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
+    group.add_argument('--r59', action='store_true', help='Check the three feedback-driven TV-only jobs')
     group.add_argument('--r58', action='store_true', help='Check the three feedback-driven ITV jobs')
     group.add_argument('--r57', action='store_true', help='Check the nine R57 pool jobs instead of R56')
     print(json.dumps(plan(**vars(parser.parse_args())), indent=2))
