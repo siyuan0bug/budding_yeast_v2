@@ -9,7 +9,20 @@
     "domain_audit": "../SAMPLING_DOMAIN_AUDIT.md",
     "domain_decision": "LHS-51 QC passed, 3 paired splits frozen under /home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/shared/pool100k_5k_30k_100plus100_lhs51. 30 jobs prepared only. BUDDING_LHS51=1 selects the new queue. Wide-domain jobs paused.",
     "hggs_preferred": "hggs_full_z",
-    "hggs_budget": {"coarse": 10000, "gf_boundary": 2000, "gf_residual_rounds": 5, "gf_per_round": 600, "main_initial": 5000, "mgs_rounds": 10, "mgs_a": 1500, "mgs_d": 1000, "final": 30000, "unique_labels": 35000, "auxiliary_updates": 14100, "main_updates": 47000},
+    "hggs_budget": {
+      "coarse": 10000,
+      "gf_boundary": 2000,
+      "gf_residual_rounds": 5,
+      "gf_per_round": 600,
+      "main_initial": 5000,
+      "mgs_rounds": 10,
+      "mgs_a": 1500,
+      "mgs_d": 1000,
+      "final": 30000,
+      "unique_labels": 35000,
+      "auxiliary_updates": 14100,
+      "main_updates": 47000
+    },
     "continual_test_scope": "both",
     "public_tests": {
       "real_mutants": 126,
@@ -31,38 +44,109 @@
     "delivery_2026_12_26": {
       "plan": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100_lhs10/plan.json",
       "status": "4 of 30 LHS runs finished with 10 acquisition rounds and 47000 main updates each. Cross-domain evaluations verified, 26 tasks not launched.",
-      "queue_limits": {"jobs": 12, "per_gpu": 3, "ntk_per_gpu": 1, "ode_jobs": 5, "stagger_seconds": 25, "launch_ram_gib": 100, "runtime_ram_floor_gib": 100, "disk_free_gib": 20, "max_load_per_cpu": 3.5, "io_slots": 2, "scoring_slots": 3, "threads": 2},
+      "queue_limits": {
+        "jobs": 12,
+        "per_gpu": 3,
+        "ntk_per_gpu": 1,
+        "ode_jobs": 5,
+        "stagger_seconds": 25,
+        "launch_ram_gib": 100,
+        "runtime_ram_floor_gib": 100,
+        "disk_free_gib": 20,
+        "max_load_per_cpu": 3.5,
+        "io_slots": 2,
+        "scoring_slots": 3,
+        "threads": 2
+      },
       "audit": "../BASELINE_REVIEW.md",
-      "review_before_freeze": ["Live generation, resource use and checkpoint recovery under actual training"],
+      "review_before_freeze": [
+        "Live generation, resource use and checkpoint recovery under actual training"
+      ],
       "acceptance": "Formal LHS batch checks source and configuration, effective unique inputs, shard membership, successful quotas, ODE logs and committed blocks. Synthetic ledgers only.",
       "feedback": "Both callbacks follow the current criterion.per_sample (rel_l2_safe by default). OGAS training_batch_loss, Melissa be91967 unit-box additive DDPM, 100 distributed updates per round. Breed training_batch_delta_loss uses the OGAS Melissa mutation settings, distinct from the SC24 heat example at 32188219. Breed uses cumulative per-row means and a 450-ID recency window in the 30k queue.",
       "generation": "LHS-Matched initialization and coordinate mapping, 25k method-specific proposals without Latin stratification. HGGS retains 5k from its 10k GF pool.",
       "backfill": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/summary/metric_writeback_20261226/manifest.json",
       "metrics": "8 original runs, mutation_test and real_mutants only. 41008 sample records verified, legacy cross-pool fields preserved."
     },
-    "pending": ["26 LHS tasks not launched"]
+    "pending": [
+      "26 LHS tasks not launched"
+    ]
   },
-  "updated_at": "2026-12-29T09:41:29+08:00",
+  "updated_at": "2027-01-01T11:29:33+08:00",
   "last_updated_by": "Codex",
   "canonical_journal": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/journal.md",
-  "common_30k_batch": {"result_layout": 2, "status": "mutation_12_baselines_and_compass_clean8500_final_champion_completed", "pools": ["mutation", "lhs"], "seeds": [42, 123, 1024], "tasks": 108, "formal_runs_started": 72, "preflight": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/preflight_summary.json", "plan": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/plan.json"},
-  "latest_completed": "R58 Generate 3/3",
+  "common_30k_batch": {
+    "result_layout": 2,
+    "status": "mutation_12_baselines_and_compass_clean8500_final_champion_completed",
+    "pools": [
+      "mutation",
+      "lhs"
+    ],
+    "seeds": [
+      42,
+      123,
+      1024
+    ],
+    "tasks": 108,
+    "formal_runs_started": 72,
+    "preflight": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/preflight_summary.json",
+    "plan": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/plan.json"
+  },
+  "latest_completed": "R84 conditional anonymous type sampler, 10000 draws per system",
   "previous_completed_r42": "R42 within-order validation diagnostics only, handoff/R42_report.md. No training.",
   "previous_completed_r41": "R41 preliminary validation and design replay only. See handoff/R41_report.md. No new training.",
   "previous_completed_r39": "R39 Budding 6-run FNO Level/Amp/Shape Decomposition, Family-Grouped OOF Moment Calibration & Event Boundary Audit (CPU-only, 0 GPU, 1051s) -> GO_EVENT_BOUNDARY_DIAGNOSTIC (Gate 1 FAIL 0/6: Fixed G=-28.4..-36.9%, Cond G=-44.0..-56.5% [I=-14.5..-19.6pp, 17.5% neg values] despite Oracle +12.6..+15.2% headroom & 70-77% Level+Amp share in nMSE; Gate 3 PASS 6/6: non-boundary division count error 7.11-12.23% >=5% with only -3.2..+4.4% <20% rel reduction by Cond and strong 1-NN input support). Full report in handoff/R35-R39.md#r39-report.",
   "active_research": null,
-  "selected_30k_protocol": {"status": "adopted_design", "initial_slots": 5000, "final_slots": 30000, "rounds": 10, "slots_per_round": 2500, "epochs_between_rounds": 10, "full_after_epoch": 100, "total_epochs": 200, "batch_size": 128, "steps_per_epoch": 235, "main_updates": 47000, "normalization": "frozen_initial_5000", "training": "continual_weights_and_optimizer", "checkpoint_window": [101, 200]},
+  "selected_30k_protocol": {
+    "status": "adopted_design",
+    "initial_slots": 5000,
+    "final_slots": 30000,
+    "rounds": 10,
+    "slots_per_round": 2500,
+    "epochs_between_rounds": 10,
+    "full_after_epoch": 100,
+    "total_epochs": 200,
+    "batch_size": 128,
+    "steps_per_epoch": 235,
+    "main_updates": 47000,
+    "normalization": "frozen_initial_5000",
+    "training": "continual_weights_and_optimizer",
+    "checkpoint_window": [
+      101,
+      200
+    ]
+  },
   "r31_peaks_scoring": "active_per_sample_loss_times_global_training_hidden_inner_product",
-  "r31_baseline_audit": {"scope": "18 common-round entries", "author_selector_order_checked": ["power", "lcmd_ll", "max_dist_pred", "bait_ll", "vessal_penultimate"], "standard_queue_final_budget": 10000, "ogas_auxiliary_updates_per_round": 100, "ogas_auxiliary_budget_source": "project round adaptation"},
-  "r31_loss_based_selection": {"low_rank": "leverage_landmark_rbf_task_loss", "clustering_sensitivity": "fno_hidden_features_representative_task_loss", "formal_30k_results": false},
-  "latest_status": "R58 3/3. Paired sensitivity review complete. Retain R57 as primary and R58 as extension; no new training.",
-  "latest_result": "journal.md#r58",
+  "r31_baseline_audit": {
+    "scope": "18 common-round entries",
+    "author_selector_order_checked": [
+      "power",
+      "lcmd_ll",
+      "max_dist_pred",
+      "bait_ll",
+      "vessal_penultimate"
+    ],
+    "standard_queue_final_budget": 10000,
+    "ogas_auxiliary_updates_per_round": 100,
+    "ogas_auxiliary_budget_source": "project round adaptation"
+  },
+  "r31_loss_based_selection": {
+    "low_rank": "leverage_landmark_rbf_task_loss",
+    "clustering_sensitivity": "fno_hidden_features_representative_task_loss",
+    "formal_30k_results": false
+  },
+  "latest_status": "Budget and anonymous support/type selection connected; all 20000 conditional path probabilities exactly 1/Nks, source counts and coordinate contracts verified. No amplitude kernels, full admissibility or model instances.",
+  "latest_result": "handoff/MODEL_DEFINED_MUTANTS.md",
   "historical_r34l_status": "r34l_compass_clean8500_completed_real_0.2444_mse_1.130_synth_0.2601_paper_ready_champion",
   "historical_r34l_result": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation/ours_compass_continual_rounds/w192_n4_m24_b128_lr0.0005_rel_l2_safe_e10-200",
   "r33_30k_mutation_leaderboard": {
     "commit": "763f6d5",
     "protocol": "5k_to_30k_10x2500_100plus100_wsd_47000steps_rel_l2_safe",
-    "seeds": [42, 123, 1024],
+    "seeds": [
+      42,
+      123,
+      1024
+    ],
     "output_root": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/fno/mutation",
     "pre_repair_archive": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/_archive_pre_repair_20261206/fno/mutation",
     "top_real_bvrmse": {
@@ -86,7 +170,12 @@
       "real_bvrmse": "0.3054+-0.0015",
       "badcase_29_bvrmse": 0.5131,
       "ode_success": "75000/75000",
-      "diagnosed_flaws": ["mdt_not_decoupled_glucose_19.5pct", "e_jump_arrest_bias", "positive_feedback_snowball", "gal_mdt90_mismatch_14.3pct"]
+      "diagnosed_flaws": [
+        "mdt_not_decoupled_glucose_19.5pct",
+        "e_jump_arrest_bias",
+        "positive_feedback_snowball",
+        "gal_mdt90_mismatch_14.3pct"
+      ]
     },
     "v2_archived": {
       "commit": "c894fb6",
@@ -103,14 +192,28 @@
       "started_at": "2026-12-06T20:45:49+08:00",
       "finished_at": "2026-12-06T23:45:08+08:00",
       "elapsed_min": "178-179 (ODE 25k only 33.3m with workers=16)",
-      "gpus": [0, 1, 2],
+      "gpus": [
+        0,
+        1,
+        2
+      ],
       "workers_per_seed": 16,
       "archive_path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/_archive_compass_v3_20261207/fno/mutation/ours_compass_continual_rounds",
       "status_file": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/compass_v3_gpu012_status.json",
       "real_bvrmse": "0.2586+-0.0060 (seeds 42/123/1024: 0.2508, 0.2599, 0.2653; Rank #5/15; Track 2 #1 beating hggs -0.0286/-10.0%; beats T1 power/random/lcmd/physics_pre with ZERO lev_ll & ZERO pool)",
       "fit_pass": "86.0% (112/106/107 of 126)",
       "mut_test_bvrmse": "0.2702+-0.0024 (beats lev_ll 0.2781)",
-      "other_metrics_beating_lev_ll": {"Easy54": "0.1162 vs 0.1266", "Med": "0.1941 vs 0.1970", "6G": "83.3% vs 81.7%", "DivE": "0.217 vs 0.241", "P3": "0.2903 vs 0.3011", "P5b": "0.2051 vs 0.2249", "mdt150": "0.2707 (#1/15)", "mdt160": "0.1737 (#1/15)", "k012_103muts": "0.2085 vs 0.2226 (-6.3%)"},
+      "other_metrics_beating_lev_ll": {
+        "Easy54": "0.1162 vs 0.1266",
+        "Med": "0.1941 vs 0.1970",
+        "6G": "83.3% vs 81.7%",
+        "DivE": "0.217 vs 0.241",
+        "P3": "0.2903 vs 0.3011",
+        "P5b": "0.2051 vs 0.2249",
+        "mdt150": "0.2707 (#1/15)",
+        "mdt160": "0.1737 (#1/15)",
+        "k012_103muts": "0.2085 vs 0.2226 (-6.3%)"
+      },
       "ode_success": "75000/75000 (0 failures)",
       "gal_violations_25k": "0/9701 (0.00%)",
       "unit_orders_25k": "{1: 1.7%, 2: 18.0%, 3: 80.4%} (0.0% k>=4)"
@@ -121,7 +224,11 @@
       "started_at": "2026-12-07T01:02:45+08:00",
       "finished_at": "2026-12-07T03:24:01+08:00",
       "elapsed_min": "135-140 (2.3h total, 75000/75000 ODE 0 fail)",
-      "gpus": [0, 1, 2],
+      "gpus": [
+        0,
+        1,
+        2
+      ],
       "workers_per_seed": 16,
       "archive_path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/_archive_compass_v4_20261207/fno/mutation/ours_compass_continual_rounds",
       "status_file": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/compass_v4_gpu012_status.json",
@@ -147,7 +254,11 @@
       "started_at": "2026-12-07T11:23:55+08:00",
       "finished_at": "2026-12-07T13:38:01+08:00",
       "elapsed_min": "130.7-133.1 (2.2h total, 74999/75001 ODEs ok)",
-      "gpus": [0, 1, 2],
+      "gpus": [
+        0,
+        1,
+        2
+      ],
       "workers_per_seed": 16,
       "archive_path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/_archive_compass_v5_20261207/fno/mutation/ours_compass_continual_rounds",
       "status_file": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/compass_v5_gpu012_status.json",
@@ -187,7 +298,11 @@
       "started_at": "2026-12-07T15:29:04+08:00",
       "finished_at": "2026-12-07T17:39:39+08:00",
       "elapsed_min": "127.0-129.6 (2.1h total, 75000/75000 ODEs 0 fail)",
-      "gpus": [0, 1, 2],
+      "gpus": [
+        0,
+        1,
+        2
+      ],
       "workers_per_seed": 16,
       "archive_path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/_archive_compass_v6_20261207/fno/mutation/ours_compass_continual_rounds",
       "status_file": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/compass_v6_gpu012_status.json",
@@ -229,7 +344,11 @@
       "started_at": "2026-12-07T17:56:20+08:00",
       "finished_at": "2026-12-07T20:06:44+08:00",
       "elapsed_min": "126.3-130.4 (2.1h total, 75000/75000 ODEs 0 fail)",
-      "gpus": [0, 1, 2],
+      "gpus": [
+        0,
+        1,
+        2
+      ],
       "workers_per_seed": 16,
       "archive_path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/_archive_compass_v7_20261207/fno/mutation/ours_compass_continual_rounds",
       "status_file": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/compass_v7_gpu012_status.json",
@@ -251,7 +370,11 @@
       "started_at": "2026-12-08T01:45:26+08:00",
       "finished_at": "2026-12-08T04:18:03+08:00",
       "elapsed_min": "140.7-152.6 (2.3-2.5h, 75000/75000 ODEs 0 fail, mean 8153 fwd evals/round)",
-      "gpus": [0, 1, 2],
+      "gpus": [
+        0,
+        1,
+        2
+      ],
       "workers_per_seed": 16,
       "archive_path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/_archive_compass_v8_20261208/fno/mutation/ours_compass_continual_rounds",
       "status_file": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/compass_v8_gpu012_status.json",
@@ -266,7 +389,11 @@
       "started_at": "2026-12-08T10:33:25+08:00",
       "finished_at": "2026-12-08T13:01:32+08:00",
       "elapsed_min": "144.6-147.1 (2.4h, 75000/75000 ODEs 0 fail, mean 8085 fwd evals/round)",
-      "gpus": [1, 2, 3],
+      "gpus": [
+        1,
+        2,
+        3
+      ],
       "workers_per_seed": 16,
       "archive_path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/_archive_compass_v9_20261208/fno/mutation/ours_compass_continual_rounds",
       "status_file": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/compass_v9_gpu123_status.json",
@@ -283,7 +410,11 @@
       "started_at": "2026-12-08T15:39:15+08:00",
       "finished_at": "2026-12-08T18:09:33+08:00",
       "elapsed_min": "144.5-150.3 (75000/75000 ODEs 0 fail, sources_unchanged=True)",
-      "gpus": [1, 2, 3],
+      "gpus": [
+        1,
+        2,
+        3
+      ],
       "workers_per_seed": 16,
       "archive_path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/_archive_compass_v6bb_20261208/fno/mutation/ours_compass_continual_rounds",
       "status_file": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/compass_v6bb_gpu123_status.json",
@@ -300,7 +431,11 @@
       "started_at": "2026-12-08T19:34:28+08:00",
       "finished_at": "2026-12-08T22:11:16+08:00",
       "elapsed_min": "144.7-155.8 (75000/75000 ODEs 0 fail, sources_unchanged=True)",
-      "gpus": [1, 2, 3],
+      "gpus": [
+        1,
+        2,
+        3
+      ],
       "workers_per_seed": 16,
       "archive_path": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/protocol_5k_30k_100plus100/_archive_compass_v6bb_noc_20261208/fno/mutation/ours_compass_continual_rounds",
       "status_file": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/compass_v6bb_noc_gpu123_status.json",
@@ -317,7 +452,11 @@
       "started_at": "2026-12-08T23:44:18+08:00",
       "finished_at": "2026-12-09T02:34:17+08:00",
       "elapsed_min": "142.2-170.0 (75000/75000 ODEs 0 fail, sources_unchanged=True)",
-      "gpus": [0, 2, 3],
+      "gpus": [
+        0,
+        2,
+        3
+      ],
       "workers_per_seed": 16,
       "status_file": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/compass_clean8500_gpu023_status.json",
       "master_log": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/batches/common_rounds_5k_30k_100plus100/logs/compass_clean8500_gpu023.log",
@@ -333,8 +472,16 @@
     "status": "completed_pass_preregistered_gate",
     "started_at": "2026-12-09T16:30:47+08:00",
     "finished_at": "2026-12-09T19:29:13+08:00",
-    "gpus": [0, 1, 3],
-    "seeds": [42, 123, 1024],
+    "gpus": [
+      0,
+      1,
+      3
+    ],
+    "seeds": [
+      42,
+      123,
+      1024
+    ],
     "ode_success": "75000/75000 (0 fail)",
     "sources_unchanged": true,
     "total_candidate_fwd_evals": "mean=7914.1, max=8086 (<=8500)",
@@ -342,7 +489,11 @@
     "report": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/handoff/R35-R39.md",
     "report_anchor": "r35-report",
     "real_bvrmse_perm": "0.2481+-0.0060 (0.2509/0.2537/0.2398)",
-    "real_bvrmse_paired_d": [0.0054, 0.00353, 0.00211],
+    "real_bvrmse_paired_d": [
+      0.0054,
+      0.00353,
+      0.00211
+    ],
     "real_bvrmse_mean_d": 0.00368,
     "real_mse_perm": 1.7885,
     "real_mae_perm": 0.0908,
@@ -350,8 +501,19 @@
     "per_mutant_wins_full": "62/126 (49.2%; 3/3 consistent 26 vs 16)",
     "locked_r34l_worst20": "0.6192 (full) vs 0.5965 (perm), d=-0.0227; own worst20 0.6355 vs 0.6424 (3/3 worse under perm)"
   },
-  "power_mutation_diagnosis": {"seed": 42, "train_sample_fit": "506/512", "heldout_sample_fit": "403/512", "real_fit": "97/126", "evidence": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/power_diagnosis/rows.csv"},
-  "power_terminal_ablation": {"status": "completed", "launch": "tmux power42_reset_norm", "manifest": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/power42_reset_norm/manifest.json", "completion_marker": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/power42_reset_norm/complete.json"},
+  "power_mutation_diagnosis": {
+    "seed": 42,
+    "train_sample_fit": "506/512",
+    "heldout_sample_fit": "403/512",
+    "real_fit": "97/126",
+    "evidence": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/power_diagnosis/rows.csv"
+  },
+  "power_terminal_ablation": {
+    "status": "completed",
+    "launch": "tmux power42_reset_norm",
+    "manifest": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/power42_reset_norm/manifest.json",
+    "completion_marker": "/data/zsy/budding_yeast/experiments/budding_sampling/batches/power42_reset_norm/complete.json"
+  },
   "latest_analysis": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/docs/sampling/research/journal.md",
   "r31_fairness_audit": {
     "status": "completed_code_and_artifact_review",
@@ -360,13 +522,91 @@
     "author_protocol_review_anchor": "#r31-作者代码对照协议核查2026-11-29codex",
     "author_protocol_review_status": "completed",
     "post_10k_audit_status": "completed",
-    "post_10k_main_steps": {"continual": 6320, "HGGS_MGS": 6320, "OGAS": 6320, "PEAKS_including_final_addition": 14406, "Lev": 15800, "OED": 15800},
+    "post_10k_main_steps": {
+      "continual": 6320,
+      "HGGS_MGS": 6320,
+      "OGAS": 6320,
+      "PEAKS_including_final_addition": 14406,
+      "Lev": 15800,
+      "OED": 15800
+    },
     "ogas_fidelity_finding": "The seed 123 run requested 5555 guided proposals and used 1126. Sixteen DDPM candidates per cache refresh cannot serve the nominal mixture under the current refresh interval.",
-    "low_cost_comparison_review": {"status": "read_only_review_completed", "journal_anchor": "#r31-有放回选样与低成本对照2026-11-30codex", "mutation_seeds": [42, 123, 1024], "validation_history_steps": [9480, 15800], "additional_training_started": false},
-    "common_schedule_review": {"status": "implemented_on_master", "initial_training_samples": 2000, "final_training_budget": 10000, "selection_calls": 10, "slots_per_call": 800, "selection_at_round_boundary": true, "primary_checkpoint": "best synthetic validation loss during final training phase (epochs 121–200 on the common schedule)", "last_checkpoint_epoch": 200, "global_best_role": "diagnostic", "reviewer_review_anchor": "#r31-审稿口径与-low-rank-论文对照2026-11-30codex", "primary_question": "selection and generation policies under one training and acquisition schedule", "journal_anchor": "#r31-共同训练时程下的采样策略比较2026-11-30codex"},
-    "confirmed_main_table": {"journal": "journal.md#r31-累计追加主表协议", "retention": "cumulative_append", "updates_between_calls": 948, "terminal_updates": 6320, "primary_updates": 15800, "hggs": {"initial": 2000, "boundary_rounds": [1, 2], "residual_rounds": [3, 4, 5], "mgs_rounds": [6, 7, 8, 9, 10], "slots_per_round": 800, "residual_loss": "active primary FNO per_sample (rel_l2_safe)", "auxiliary_pretraining": false, "implementation": "hggs_gf_mgs on master; hggs_mgs available as MGS-only ablation"}},
-    "common_schedule_implementation": {"branch": "master", "code_commit": "32f5770", "worktree": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2", "batch_preview": "python scripts/launch/run_common_rounds_gpu03.py --dry-run", "launcher": "bash run_sampling_budding.sh continual", "formal_runs_started": 0, "feedback": "Prior complete training cohort only; newly simulated labels released as one batch", "counts": ["training_draw_slots", "unique_training_inputs", "optimizer_steps"], "evidence_directory": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification"},
-    "matched_random_controls_in_r31_queue": ["random_continual"],
+    "low_cost_comparison_review": {
+      "status": "read_only_review_completed",
+      "journal_anchor": "#r31-有放回选样与低成本对照2026-11-30codex",
+      "mutation_seeds": [
+        42,
+        123,
+        1024
+      ],
+      "validation_history_steps": [
+        9480,
+        15800
+      ],
+      "additional_training_started": false
+    },
+    "common_schedule_review": {
+      "status": "implemented_on_master",
+      "initial_training_samples": 2000,
+      "final_training_budget": 10000,
+      "selection_calls": 10,
+      "slots_per_call": 800,
+      "selection_at_round_boundary": true,
+      "primary_checkpoint": "best synthetic validation loss during final training phase (epochs 121–200 on the common schedule)",
+      "last_checkpoint_epoch": 200,
+      "global_best_role": "diagnostic",
+      "reviewer_review_anchor": "#r31-审稿口径与-low-rank-论文对照2026-11-30codex",
+      "primary_question": "selection and generation policies under one training and acquisition schedule",
+      "journal_anchor": "#r31-共同训练时程下的采样策略比较2026-11-30codex"
+    },
+    "confirmed_main_table": {
+      "journal": "journal.md#r31-累计追加主表协议",
+      "retention": "cumulative_append",
+      "updates_between_calls": 948,
+      "terminal_updates": 6320,
+      "primary_updates": 15800,
+      "hggs": {
+        "initial": 2000,
+        "boundary_rounds": [
+          1,
+          2
+        ],
+        "residual_rounds": [
+          3,
+          4,
+          5
+        ],
+        "mgs_rounds": [
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "slots_per_round": 800,
+        "residual_loss": "active primary FNO per_sample (rel_l2_safe)",
+        "auxiliary_pretraining": false,
+        "implementation": "hggs_gf_mgs on master; hggs_mgs available as MGS-only ablation"
+      }
+    },
+    "common_schedule_implementation": {
+      "branch": "master",
+      "code_commit": "32f5770",
+      "worktree": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2",
+      "batch_preview": "python scripts/launch/run_common_rounds_gpu03.py --dry-run",
+      "launcher": "bash run_sampling_budding.sh continual",
+      "formal_runs_started": 0,
+      "feedback": "Prior complete training cohort only; newly simulated labels released as one batch",
+      "counts": [
+        "training_draw_slots",
+        "unique_training_inputs",
+        "optimizer_steps"
+      ],
+      "evidence_directory": "/home/users/zsy/projects/budding_yeast_cell_cycle/scratch/master-r31-verification"
+    },
+    "matched_random_controls_in_r31_queue": [
+      "random_continual"
+    ],
     "result": "The nine continual pool methods share one training and label-budget protocol per primary member. Full experimental costs and data exposure differ across the 17 methods.",
     "interpretation": "Report primary and all-member optimizer steps, unique labels read, ODE attempts and exposure timing. Attribute differences specifically to selection rules with workflow-matched random controls."
   },
@@ -375,7 +615,12 @@
     "tmux_session": "budding_baselines_unified",
     "launcher": "/home/users/zsy/projects/budding_yeast_cell_cycle/budding_yeast_v2/scripts/launch/run_unified_baselines_gpu03.py",
     "status_file": "/home/users/zsy/mydata/budding_yeast/experiments/budding_sampling/unified_rel_l2_safe_queue/queue_status.json",
-    "gpus": [0, 1, 2, 3],
+    "gpus": [
+      0,
+      1,
+      2,
+      3
+    ],
     "total_tasks": 102,
     "snapshot_at": "2026-11-30T20:00:30+08:00",
     "stopped_by_user": true,
@@ -391,20 +636,67 @@
     "known_failure_note": "mutation_s42_generate_ogas_async_projected failed due to stale workers=4 config.json from earlier cancelled pilot (seed_123 OGAS completed cleanly)."
   },
   "tracked_batch_active": false,
-  "pending_confirmation": true,
+  "pending_confirmation": false,
   "new_training_started": false,
-  "historical_r45": {"id":"R45","document":"handoff/R45_proposal.md","status":"on_hold_after_history_review"},
-  "next_proposal": {"document": "journal.md#r58", "status": "proposal_only", "contrast": "R58 same-feedback TV-only vs ITV, then fresh paired replication"},
-  "historical_r54": {"id":"R54","document":"handoff/R54_report.md","status":"history_rechecked_design_only"},
-  "historical_r53": {"id":"R53","document":"handoff/R53_report.md","status":"implemented_offline_only"},
-  "historical_r51": {"id":"R51","document":"handoff/R51_report.md","status":"review_complete"},
-  "historical_r50": {"id":"R50","document":"handoff/R50_report.md","status":"diagnostic_complete_no_training_planned"},
-  "historical_r49": {"id":"R49","document":"handoff/R49_report.md","status":"diagnostic_complete_no_training_planned"},
-  "historical_r48": {"id":"R48","document":"handoff/R48_report.md","status":"diagnostic_complete_no_training_planned"},
-  "historical_r47": {"id":"R47","document":"handoff/R47_report.md","status":"diagnostic_complete_no_training_planned"},
-  "historical_r46": {"id":"R46","document":"handoff/R46_report.md","status":"diagnostic_only_not_integrated"},
-  "historical_r43_proposal": {"status":"diagnostic_complete_current_protocol_unverified","document":"handoff/R43_report.md","action":"Current 30k acquisition checkpoints unavailable. Consider a matched Random replay with pre-acquisition diagnostics if authorized."},
-  "historical_r42_proposal": {"status":"diagnostic_complete_training_deferred","document":"handoff/R42_report.md","action":"Check early-round stability of prediction TV and distance before designing a sampler."},
+  "historical_r45": {
+    "id": "R45",
+    "document": "handoff/R45_proposal.md",
+    "status": "on_hold_after_history_review"
+  },
+  "next_proposal": {
+    "status": "formal_structure_sampler_delivered",
+    "scope": "Per-type internal laws and joint admissibility remain separate; no amplitudes, ODE or training scheduled."
+  },
+  "historical_r54": {
+    "id": "R54",
+    "document": "handoff/R54_report.md",
+    "status": "history_rechecked_design_only"
+  },
+  "historical_r53": {
+    "id": "R53",
+    "document": "handoff/R53_report.md",
+    "status": "implemented_offline_only"
+  },
+  "historical_r51": {
+    "id": "R51",
+    "document": "handoff/R51_report.md",
+    "status": "review_complete"
+  },
+  "historical_r50": {
+    "id": "R50",
+    "document": "handoff/R50_report.md",
+    "status": "diagnostic_complete_no_training_planned"
+  },
+  "historical_r49": {
+    "id": "R49",
+    "document": "handoff/R49_report.md",
+    "status": "diagnostic_complete_no_training_planned"
+  },
+  "historical_r48": {
+    "id": "R48",
+    "document": "handoff/R48_report.md",
+    "status": "diagnostic_complete_no_training_planned"
+  },
+  "historical_r47": {
+    "id": "R47",
+    "document": "handoff/R47_report.md",
+    "status": "diagnostic_complete_no_training_planned"
+  },
+  "historical_r46": {
+    "id": "R46",
+    "document": "handoff/R46_report.md",
+    "status": "diagnostic_only_not_integrated"
+  },
+  "historical_r43_proposal": {
+    "status": "diagnostic_complete_current_protocol_unverified",
+    "document": "handoff/R43_report.md",
+    "action": "Current 30k acquisition checkpoints unavailable. Consider a matched Random replay with pre-acquisition diagnostics if authorized."
+  },
+  "historical_r42_proposal": {
+    "status": "diagnostic_complete_training_deferred",
+    "document": "handoff/R42_report.md",
+    "action": "Check early-round stability of prediction TV and distance before designing a sampler."
+  },
   "historical_r41_proposal": {
     "id": "R41",
     "status": "diagnostic_complete_training_deferred",
@@ -465,15 +757,33 @@
         "saved_selected_dataset": "stream/dataset.json"
       },
       "one_shot": {
-        "methods": ["lev_input", "low_rank", "clustering_sensitivity"],
+        "methods": [
+          "lev_input",
+          "low_rank",
+          "clustering_sensitivity"
+        ],
         "budget": "10000 unique inputs for lev_input or 10000 replacement draws for low_rank and clustering_sensitivity; weighted methods have a separate pilot",
         "epochs": 200,
         "lr_schedule": "cosine"
       },
       "round_generation": {
-        "methods": ["oed_temporal"],
-        "budgets": [2000, 4000, 6000, 8000, 10000],
-        "epochs": [100, 100, 100, 100, 200],
+        "methods": [
+          "oed_temporal"
+        ],
+        "budgets": [
+          2000,
+          4000,
+          6000,
+          8000,
+          10000
+        ],
+        "epochs": [
+          100,
+          100,
+          100,
+          100,
+          200
+        ],
         "training": "cold-start at each budget; the OED acquisition posterior is updated from solver outputs"
       },
       "dynamic_and_online_official_aligned": {
@@ -520,6 +830,34 @@
   ],
   "integrity": "Old real data have informed diagnostic understanding; no claim of a fresh blind test. Zero real_mutants/catalog rules, zero ODE RHS equations, zero cliff heuristics, and zero lev_ll leverage code enter COMPASS-Clean 8.5k (commit 549d6ca). COMPASS-Clean 8.5k completed 3/3 rc=0 (mean 7,855 fwd/round <= 8,500; Real 0.2444+-0.0051, MSE 1.130, MAE 0.0844; Synth 0.2601+-0.0008); no active zsy training processes running. Never mix rel_l2_eps0.01 and rel_l2_safe runs in the same main ranking. No automatic authorization for new long runs is conveyed by this file.",
   "accepted_research_objective": {
+    "confirmed_on": "2026-12-30",
+    "task": "从含初值、连续动力学及事件的具体 ODE 模型内部定义变体，建立统一的 Mutant-Aware 结构先验。",
+    "systems": [
+      "budding",
+      "fission"
+    ],
+    "inputs": [
+      "parameters and reference values",
+      "states and initialization",
+      "continuous dynamics",
+      "event guards and resets"
+    ],
+    "requirements": [
+      "统一数学定义和信息边界",
+      "简洁可解释，尽量零新增超参数",
+      "区分模型事实与建模假设"
+    ],
+    "excluded": [
+      "文献突变目录及其派生设计",
+      "真实评测数据及其统计",
+      "恢复现实生物突变规律",
+      "主动学习、在线采样、评分、评测指标和训练"
+    ],
+    "document": "journal.md",
+    "working_draft": "handoff/MODEL_DEFINED_MUTANTS.md",
+    "structural_preference_selected": "少量独立变化，允许跨方程协调；规则足迹只用于解释，不以行数作默认优先级"
+  },
+  "historical_research_objective_before_model_defined_mutants": {
     "task": "Develop zero-leakage sampling / online active generation algorithms on the frozen mutation pool (under rel_l2_safe + R31 Unified 200-epoch Continual WSD protocol + locked 3-group evaluation metrics) that reproducibly beat HGGS/Power and all classic baselines by >=10% and reach >=110/126 real mutants fit_pass <= 0.50 across 3 seeds",
     "allowed_actions": [
       "select from fixed mutation pool",
@@ -528,5 +866,203 @@
     "fixed_data_foundation": true,
     "lhs_role": "comparison baseline pool (running in parallel in R31 102-task queue under rel_l2_safe)",
     "background_domain_ablation": "deferred by user; 100k pool generation rules confirmed frozen"
+  },
+  "r77_structural_prior": {
+    "status": "original_rule_count_preference_withdrawn_revised_to_declared_factor_sparsity",
+    "document": "handoff/MODEL_DEFINED_MUTANTS.md#r77-report",
+    "plan": "scratch/probes/r77/plan.md",
+    "evidence": "scratch/probes/r77/result.json",
+    "assumptions": [
+      "local formal model family with declared constraints",
+      "fixed I/F/joint-E granularity",
+      "rule sparsity preference"
+    ],
+    "certified_axes": {
+      "budding": [
+        112,
+        134
+      ],
+      "fission": [
+        45,
+        56
+      ]
+    },
+    "not_claimed": [
+      "complete feasible support enumeration",
+      "probability or amplitude distribution",
+      "prediction gains",
+      "standalone top-conference novelty"
+    ],
+    "stop_condition": null,
+    "business_code_modified": false,
+    "simulation_or_training_started": false
+  },
+  "r77_preference_audit": {
+    "document": "handoff/MODEL_DEFINED_MUTANTS.md#r77-preference-audit",
+    "plan": "scratch/probes/r77/preference_plan.md",
+    "evidence": "scratch/probes/r77/preference_result.json",
+    "certified_affine_axes": {
+      "budding": 97,
+      "fission": 40
+    },
+    "one_factor_wide_rule_counts": {
+      "budding": 6,
+      "fission": 2
+    },
+    "two_independent_directions_same_rule_verified_both": true,
+    "decision": "Keep rule footprint as interpretation; withdraw rule count as default preference."
+  },
+  "r77_factor_sparse_prior": {
+    "document": "handoff/MODEL_DEFINED_MUTANTS.md#r77-factor-prior",
+    "user_selected_objective": "少量独立变化，允许跨方程协调",
+    "definition": "Union of fixed declared-factor coordinate slices, preserving model constraints, quotiented by full I/F/E rule identity; minimal input support or certified bounds.",
+    "evidence": "scratch/probes/r77/factor_identity_result.json",
+    "product_alias_witness": {
+      "budding": "not found in restricted search; no absence claim",
+      "fission": "verified symbolic product identity and one-coordinate representation"
+    },
+    "status": "candidate_definition_and_runnable_low_order_certificate_prototype_complete_with_explicit_unknowns",
+    "prior_kind": "non-probabilistic",
+    "simulation_or_training_started": false
+  },
+  "r77_low_order": {
+    "document": "handoff/MODEL_DEFINED_MUTANTS.md#r77-low-order",
+    "plan": "scratch/probes/r77/computability_plan.md",
+    "prototype": "scratch/probes/r77/low_order_check.py",
+    "evidence": "scratch/probes/r77/low_order_result.json",
+    "candidate_chart_slots": {
+      "budding": 177,
+      "fission": 74
+    },
+    "representatives": {
+      "budding": 13,
+      "fission": 5
+    },
+    "generic_order_two_certificates": {
+      "budding": 10,
+      "fission": 5
+    },
+    "interval_one_to_two": {
+      "budding": 3,
+      "fission": 0
+    },
+    "fission_product_alias_interval": [
+      1,
+      1
+    ],
+    "native_scalar_declarations": {
+      "budding": 138,
+      "fission": 58
+    },
+    "unlocated_native_roles": {
+      "budding": 2,
+      "fission": 0
+    },
+    "fission_initialization_order_checked_paths": 2,
+    "one_factor_reset_nonconstancy_witnesses": {
+      "budding": 2,
+      "fission": 2
+    },
+    "limitations": [
+      "declared chart and rich common local-domain assumptions",
+      "generic targets only; exceptional pointwise queries not classified",
+      "canonical initial-coordinate freedom not automatically certified",
+      "no complete high-order or general event-equivalence solver",
+      "no production integration or efficacy tests"
+    ],
+    "decision": "Retain certificate intervals; stop expanding symbolic scope in this stage."
+  },
+  "r77_value_audit": {
+    "report": "handoff/MODEL_DEFINED_MUTANTS.md#r77-value-audit",
+    "result": "scratch/probes/r77/value_audit_result.json",
+    "identity_sublevel_sets_equal": true,
+    "basis": "analytic two-inclusion proof, not numerical inference",
+    "decision": "simplify; no standalone novelty established",
+    "existing_representatives": 18,
+    "same_count_certified": 15,
+    "unknown": 3,
+    "separate_product_alias_control": 1,
+    "prevalence_estimated": false
+  },
+  "r78_comparison": {
+    "result": "scratch/probes/r78/result.json",
+    "report": "handoff/MODEL_DEFINED_MUTANTS.md#r78-comparison",
+    "scope": "post-hoc anonymous declared membership comparison; R77 not retuned",
+    "overall_goal_complete": false
+  },
+  "r79": {
+    "result": "scratch/probes/r79/result.json",
+    "report": "handoff/MODEL_DEFINED_MUTANTS.md#r79-coordinated",
+    "candidate_delivered": true,
+    "complete_replacement_validated": false,
+    "assumption": "equal certified reference flow footprints may share a multiplicative gain; conservative singleton fallback"
+  },
+  "r80": {
+    "result": "scratch/probes/r80/result.json",
+    "report": "handoff/MODEL_DEFINED_MUTANTS.md#r80-signed",
+    "criterion": "exclude certified within-group opposite row effects; preserve coordinated groups in both systems",
+    "criterion_met": true,
+    "catalog_matching_improved": false,
+    "overall_goal_complete": false
+  },
+  "r81": {
+    "result": "scratch/probes/r81/result.json",
+    "report": "handoff/MODEL_DEFINED_MUTANTS.md#r81-attribution",
+    "decision": "stop optimizing exclusive common-gain grouping as universal replacement",
+    "budding_mode_cells": 65,
+    "budding_paths": 66,
+    "fission_mode_cells": 25,
+    "fission_multi_input_separate_rng_modes": 12,
+    "overall_goal_complete": false
+  },
+  "r82": {
+    "result": "scratch/probes/r82/result.json",
+    "report": "handoff/MODEL_DEFINED_MUTANTS.md#r82-free-blocks",
+    "structural_family_candidate_complete": true,
+    "complete_replacement_validated": false,
+    "group_count_is_not_dimension": true,
+    "all_group_family_equals_Q": "analytic identity",
+    "dictionary_changed_from_r79": false,
+    "no_catalog_reads_this_probe": true
+  },
+  "r83": {
+    "result": "scratch/probes/r83/result.json",
+    "report": "handoff/MODEL_DEFINED_MUTANTS.md#r83-input-contract",
+    "input_tables": [
+      "scratch/probes/r83/budding_inputs.csv",
+      "scratch/probes/r83/fission_inputs.csv"
+    ],
+    "contract_complete": true,
+    "global_admissible_domain_certified": false,
+    "independent_initial_inputs_enabled": false,
+    "empirical_amplitude_ranges_added": false
+  },
+  "r84": {
+    "result": "scratch/probes/r84/result.json",
+    "report": "handoff/MODEL_DEFINED_MUTANTS.md#r84-rule-types",
+    "type_schema_complete": true,
+    "numerical_probability_prior_complete": false
+  },
+  "r84_structural_probability": {
+    "result": "scratch/probes/r84/probability_result.json",
+    "report": "handoff/MODEL_DEFINED_MUTANTS.md#r84-structural-probability",
+    "decay_base": 2,
+    "decay_base_source": "declared design convention",
+    "formal_probability_complete": true,
+    "executable_legal_prior_complete": false
+  },
+  "r84_budget_trial": {
+    "result": "scratch/probes/r84/budget_trial_result.json",
+    "draws_per_system": 10000,
+    "parameter_instances_generated": false,
+    "report": "handoff/MODEL_DEFINED_MUTANTS.md#r84-budget-trial"
+  },
+  "r84_type_trial": {
+    "result": "scratch/probes/r84/type_trial_result.json",
+    "report": "handoff/MODEL_DEFINED_MUTANTS.md#r84-type-trial",
+    "draws_per_system": 10000,
+    "exact_conditional_paths_verified": 20000,
+    "amplitudes_generated": false,
+    "full_joint_admissibility_checked": false
   }
 }

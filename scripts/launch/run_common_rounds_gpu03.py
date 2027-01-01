@@ -1,6 +1,7 @@
 """Prepare, preview, run or verify the 5k to 30k common-round benchmark."""
 from contextlib import ExitStack
 from datetime import datetime, timezone
+import csv
 import fcntl
 import json
 import os
@@ -41,28 +42,109 @@ METHODS = tuple(('continual', method) for method in POOL_METHODS + GENERATED_MET
 ODE_METHODS = frozenset(GENERATED_METHODS)
 
 
-def eligible_gpus(method, gpus, running, free_vram):
+# Keep the cross-process semaphore stable when the dispatch limit changes.
+SLOT_COUNT = 12
+
+
+def runtime_limits():
+    """Optional, read on every scheduling tick. An invalid file pauses new work."""
+    path = QUEUE_DIR / 'runtime.json'
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        data = {}
+    if not isinstance(data, dict) or data.keys() - {'total', 'ode', 'per_gpu'}:
+        raise ValueError('Expected total, ode and per_gpu')
+    caps = data.get('per_gpu', {})
+    if not isinstance(caps, dict) or caps.keys() - {str(i) for i in GPUS}:
+        raise ValueError('Invalid GPU index')
+
+    def limit(x, maximum):
+        if type(x) is not int or not 0 <= x <= maximum:
+            raise ValueError(f'Expected integer in [0,{maximum}]')
+        return x
+    return (limit(data.get('total', MAX_TOTAL_JOBS), SLOT_COUNT),
+            limit(data.get('ode', MAX_ODE_GEN_JOBS), MAX_ODE_GEN_JOBS),
+            {i: limit(caps.get(str(i), GPU_CAPACITY[i]), SLOT_COUNT) for i in GPUS})
+
+
+def busy(directory):
+    """A live flock, not the presence of a persistent lock file, indicates ownership."""
+    try:
+        with (directory/'.run.lock').open('rb') as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+    except FileNotFoundError:
+        pass
+    return False
+
+
+def task_dir(task):
+    return task_output_dir(task['pool'], task['seed'], task['kind'], task['method'])
+
+
+def ownership_conflict(job):
+    """Check this launch only, including the race between probing and worker startup."""
+    if 'log_offset' not in job:
+        return False
+    try:
+        with Path(job['log_fh'].name).open('rb') as handle:
+            handle.seek(max(job['log_offset'], os.fstat(handle.fileno()).st_size - 4096))
+            marker = f"RuntimeError: Another process owns {task_dir(job['task'])}"
+            return marker in handle.read().decode(errors='replace').splitlines()
+    except OSError:
+        return False
+
+
+def phase(directory):
+    try:
+        with (directory / 'train.log').open('rb') as f:
+            f.seek(max(0, os.fstat(f.fileno()).st_size - 16384))
+            lines = f.read().decode(errors='replace').splitlines()
+    except OSError:
+        return 'starting'
+    for line in reversed(lines):
+        if '[WAIT]' in line:
+            return 'waiting_resource'
+        if 'evaluation |' in line or '[COMPLETE]' in line:
+            return 'evaluating'
+        if 'ODE queries' in line or 'selection |' in line:
+            return 'sampling'
+        if '[Epoch ' in line or 'stage training |' in line:
+            return 'training'
+        if 'Loading dataset' in line or 'Loaded successfully' in line:
+            return 'loading'
+    return 'starting'
+
+
+def eligible_gpus(method, gpus, running, free_vram, capacities=None):
+    capacities = GPU_CAPACITY if capacities is None else capacities
     choices = []
     ntk = 'ntk_minvar_ll'
     needed = NTK_FREE_GPU_MIB if method == ntk else MIN_FREE_GPU_MIB
     for gpu in gpus:
         active = [r['task']['method'] for r in running if r['gpu'] == gpu]
-        if len(active) >= GPU_CAPACITY[gpu] or free_vram.get(gpu, 0) < needed:
+        if len(active) >= capacities[gpu] or free_vram.get(gpu, 0) < needed:
             continue
         if ntk in active or (method == ntk and active):
             continue
-        choices.append((len(active), -free_vram[gpu], gpu))
+        # Charge one local job per 40 points of current GPU utilization.
+        utilization = getattr(free_vram, 'utilization', {}).get(gpu, 0)
+        choices.append((len(active) + utilization / 40, -free_vram[gpu], gpu))
     return [gpu for _, _, gpu in sorted(choices)]
 
 
-def choose_job(pending, gpus, running, free_vram):
-    if len(running) >= MAX_TOTAL_JOBS:
+def choose_job(pending, gpus, running, free_vram, limits=None):
+    total, ode, capacities = limits or (MAX_TOTAL_JOBS, MAX_ODE_GEN_JOBS, GPU_CAPACITY)
+    if len(running) >= total:
         return None
     ode_running = sum(r['task']['method'] in ODE_METHODS for r in running)
     for task in pending:
-        if task['method'] in ODE_METHODS and ode_running >= MAX_ODE_GEN_JOBS:
+        if task['method'] in ODE_METHODS and ode_running >= ode:
             continue
-        available = eligible_gpus(task['method'], gpus, running, free_vram)
+        available = eligible_gpus(task['method'], gpus, running, free_vram, capacities)
         if available:
             return task, available[0]
     return None
@@ -87,21 +169,28 @@ def admission(pending, gpus, running):
         reasons = host_blockers()
         if reasons:
             return None, ', '.join(reasons)
-        job = choose_job(pending, gpus, running, gpu_free_mib())
-        return job, '' if job else 'GPU memory, occupied card or ODE limit'
+        job = choose_job(pending, gpus, running, gpu_free_mib(), runtime_limits())
+        return job, '' if job else 'runtime limit, GPU memory, occupied card or ODE limit'
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         return None, f'resource probe unavailable: {error}'
 
 
+class DeviceMemory(dict):
+    def __init__(self):
+        super().__init__()
+        self.utilization = {}
+
+
 def gpu_free_mib():
     out = subprocess.check_output(
-        ['nvidia-smi', '--query-gpu=index,memory.free', '--format=csv,noheader,nounits'],
+        ['nvidia-smi', '--query-gpu=index,memory.free,utilization.gpu', '--format=csv,noheader,nounits'],
         text=True, timeout=15,
     )
-    free = {}
+    free = DeviceMemory()
     for line in out.strip().splitlines():
-        idx, mib = [x.strip() for x in line.split(',')]
+        idx, mib, util = [x.strip() for x in line.split(',')]
         free[int(idx)] = int(mib)
+        free.utilization[int(idx)] = int(util) if util.isdigit() else 100
     return free
 
 
@@ -151,7 +240,7 @@ def make_env(gpu=None):
         'SAMPLING_MAX_LOAD_PER_CPU': str(MAX_LOAD_PER_CPU),
         'SAMPLING_IO_CONCURRENCY': '2',
         'SAMPLING_MIN_AVAILABLE_GIB': str(MIN_FREE_RAM_GIB),
-        'SAMPLING_MAX_TOTAL_JOBS': str(MAX_TOTAL_JOBS),
+        'SAMPLING_MAX_TOTAL_JOBS': str(SLOT_COUNT),
         'SAMPLING_SCORING_CONCURRENCY': '3',
         'WANDB_MODE': 'offline',
     })
@@ -159,6 +248,9 @@ def make_env(gpu=None):
 
 
 def write_status(tasks, running):
+    for r in running:
+        task = r['task']
+        task['phase'] = phase(task_dir(task))
     summary = {
         'updated_at': now_iso(),
         'counts': {
@@ -177,6 +269,19 @@ def write_status(tasks, running):
     tmp = QUEUE_DIR / 'queue_status.json.tmp'
     tmp.write_text(json.dumps(summary, indent=2, ensure_ascii=False))
     os.replace(tmp, QUEUE_DIR / 'queue_status.json')
+    domains = ('real_mutants', 'mutation_test', 'lhs_test')
+    tmp = QUEUE_DIR/'results.csv.tmp'
+    with tmp.open('w', newline='') as f:
+        writer = csv.writer(f)
+        writer.writerow(['method', 'seed', 'status', 'gpu', *[k+'_NRMSE' for k in domains], 'phase'])
+        for t in tasks:
+            scores = [''] * 3
+            if t['status'] in ('done', 'skipped_done'):
+                metrics = json.loads((task_dir(t)/'completion.json').read_text())['stream_metrics']
+                scores = [metrics[k]['nrmse'] for k in domains]
+            writer.writerow([t['method'], t['seed'], t['status'], t['gpu'], *scores,
+                             t.get('phase', '') if t['status'] in ('running', 'pending') else ''])
+    os.replace(tmp, QUEUE_DIR/'results.csv')
 
 
 def main():
@@ -240,7 +345,7 @@ def main():
         run_queue(pools, gpus, guard, lock)
 
 
-def run_queue(pools, gpus, guard, lock):
+def run_queue(pools, gpus, guard, lock, *, attached=None):
     log_dir = QUEUE_DIR / 'logs'
     log_dir.mkdir(exist_ok=True)
     qlog = (QUEUE_DIR / 'queue.log').open('a', buffering=1)
@@ -250,12 +355,16 @@ def run_queue(pools, gpus, guard, lock):
         print(line, flush=True)
         qlog.write(line + '\n')
 
+    attached = dict(attached or {})
+    running = []
     tasks = []
     for pool in pools:
         for seed in SEEDS:
             for kind, method in METHODS:
                 tid = f'{pool}_s{seed}_{kind}_{method}'
-                done_already = is_completed(pool, seed, kind, method)
+                existing = attached.pop(tid, None)
+                directory = task_output_dir(pool, seed, kind, method)
+                done_already = not existing and not busy(directory) and is_completed(pool, seed, kind, method)
                 tasks.append({
                     'id': tid,
                     'pool': pool,
@@ -269,13 +378,20 @@ def run_queue(pools, gpus, guard, lock):
                     'finished': None,
                 })
 
-    running = []
+                if existing:
+                    task = tasks[-1]
+                    task.update(status='running', gpu=existing['gpu'], started=existing['started'])
+                    running.append(dict(existing, task=task))
+    if attached:
+        raise ValueError(f'Unknown attached tasks {list(attached)}')
     stop_requested = {'flag': False}
 
     def handle_signal(signum, _frame):
         log(f'Received signal {signum}; terminating {len(running)} active jobs...')
         stop_requested['flag'] = True
         for r in running:
+            if r.get('attached'):
+                continue
             try:
                 os.killpg(r['proc'].pid, signal.SIGTERM)
             except ProcessLookupError:
@@ -288,6 +404,7 @@ def run_queue(pools, gpus, guard, lock):
     log(f'Queue initialized: {len(tasks)} total, {sum(t["status"]=="pending" for t in tasks)} pending, GPUs={gpus}')
     write_status(tasks, running)
 
+    last_status = time.monotonic()
     while not stop_requested['flag'] and not guard.aborted:
         # 1. Reap finished jobs
         still_running = []
@@ -300,12 +417,18 @@ def run_queue(pools, gpus, guard, lock):
                 r['tracking'].close()
                 r['log_fh'].close()
                 t = r['task']
+                if rc != 0 and ownership_conflict(r):
+                    log(f"WAIT {t['id']} acquired by another worker")
+                    t.update(status='pending', phase='waiting_owner', gpu=None, started=None)
+                    changed = True
+                    continue
                 if rc == 0:
                     try:
                         verify_result(task_output_dir(t['pool'], t['seed'], t['kind'], t['method']), t['method'])
                     except (ValueError, KeyError, OSError, TypeError, IndexError, EOFError) as error:
                         log(f"Output check failed for {t['id']}: {error}")
                         rc = 1
+                t.pop('phase', None)
                 t['exit_code'] = rc
                 t['finished'] = now_iso()
                 t['status'] = 'done' if rc == 0 else 'failed'
@@ -320,13 +443,35 @@ def run_queue(pools, gpus, guard, lock):
 
         # 2. Try to launch at most ONE new job per loop iteration (enforcing stagger)
         if pending and len(running) < MAX_TOTAL_JOBS and (time.monotonic() - last_launch) >= STAGGER_SECONDS:
-            job, reason = admission(pending, gpus, running)
+            ready = []
+            for task in pending:
+                directory = task_dir(task)
+                if busy(directory):
+                    task['phase'] = 'waiting_owner'
+                    continue
+                task.pop('phase', None)
+                if (directory/'completion.json').exists() or (directory/'_state/completion.json').exists():
+                    try:
+                        verify_result(directory, task['method'])
+                    except (ValueError, KeyError, OSError, TypeError, IndexError, EOFError) as exc:
+                        log(f"Output check failed for {task['id']}: {exc}")
+                        task.update(status='failed', exit_code=1, finished=now_iso())
+                    else:
+                        task.update(status='skipped_done', exit_code=0, finished=now_iso())
+                    changed = True
+                else:
+                    ready.append(task)
+            job, reason = admission(ready, gpus, running) if ready else (None, 'waiting for owner')
             if job is None:
                 if time.monotonic() - last_wait >= 60:
                     log(f'WAIT {reason}')
                     last_wait = time.monotonic()
             elif not stop_requested['flag'] and not guard.aborted:
                 chosen_task, gpu = job
+                directory = task_dir(chosen_task)
+                if busy(directory) or (directory/'completion.json').exists() or (directory/'_state/completion.json').exists():
+                    time.sleep(1.)
+                    continue
                 cmd = build_command(
                     chosen_task['pool'], chosen_task['seed'], chosen_task['kind'], chosen_task['method'], gpu
                 )
@@ -335,6 +480,7 @@ def run_queue(pools, gpus, guard, lock):
                 if shutil.which('nice'):
                     cmd = ['nice', '-n', '10', *cmd]
                 lf = (log_dir / f'{chosen_task["id"]}.log').open('a', buffering=1)
+                log_offset = os.fstat(lf.fileno()).st_size
                 job_env = make_env(gpu=gpu)
                 proc = subprocess.Popen(cmd, cwd=str(REPO), env=job_env, stdout=lf, stderr=subprocess.STDOUT,
                                         start_new_session=True, pass_fds=(lock.fileno(),))
@@ -349,6 +495,7 @@ def run_queue(pools, gpus, guard, lock):
                     'proc': proc,
                     'tracking': tracking,
                     'log_fh': lf,
+                    'log_offset': log_offset,
                     'started': chosen_task['started'],
                     't0': time.monotonic(),
                 })
@@ -356,13 +503,18 @@ def run_queue(pools, gpus, guard, lock):
                 log(f'START  {chosen_task["id"]} on GPU {gpu} pid={proc.pid}')
                 changed = True
 
-        if changed:
+        if changed or time.monotonic() - last_status >= 20:
             write_status(tasks, running)
+            last_status = time.monotonic()
         time.sleep(5.0)
 
     if guard.aborted:
         log(f'STOP {guard.reason}')
     for r in running:
+        if r.get('attached'):
+            r['tracking'].close()
+            r['log_fh'].close()
+            continue
         try:
             r['proc'].wait(timeout=10)
         except subprocess.TimeoutExpired:

@@ -287,6 +287,7 @@ def test_queue_tracks_child_and_stops_dispatch_on_guard_abort(tmp_path, monkeypa
         calls.append('released')
     guard.track = track
     monkeypatch.setattr(q, 'QUEUE_DIR', tmp_path)
+    monkeypatch.setattr(q, 'OUTPUT', tmp_path/'outputs')
     monkeypatch.setattr(q, 'is_completed', lambda *args: False)
     monkeypatch.setattr(q.signal, 'signal', lambda *args: None)
     monkeypatch.setattr(q.time, 'sleep', lambda *args: None)
@@ -319,3 +320,102 @@ def test_public_summary_requires_same_three_cohorts_and_scores(tmp_path):
         (tmp_path/'eval/global_metrics_denorm.json').write_text(json.dumps(data))
         with pytest.raises(ValueError, match='mutation_test'):
             batch.verify_public_tests(tmp_path, metrics)
+
+
+def test_queue_live_limits_and_gpu_contention(tmp_path, monkeypatch):
+    from budding_yeast_v2.scripts.launch import run_common_rounds_gpu03 as q
+    monkeypatch.setattr(q, 'QUEUE_DIR', tmp_path)
+    free = q.DeviceMemory()
+    free.update({0: 42000, 1: 45000})
+    free.utilization = {0: 20, 1: 99}
+    task = dict(method='random')
+    running = [dict(gpu=0, task=task)]
+    monkeypatch.setattr(q, 'host_blockers', lambda: [])
+    monkeypatch.setattr(q, 'gpu_free_mib', lambda: free)
+    cfg = tmp_path/'runtime.json'
+    for data, expected in [({}, 0), ({'total': 1}, None), ({'per_gpu': {'0': 0}}, 1),
+                           ({'per_gpu': {'4': 1}}, None), ({'total': 13}, None),
+                           ({'ode': 0}, 0)]:
+        cfg.write_text(json.dumps(data))
+        job, reason = q.admission([task], (0, 1), running)
+        assert job == (None if expected is None else (task, expected))
+        assert q.make_env(0)['SAMPLING_MAX_TOTAL_JOBS'] == '12'
+    assert q.admission([dict(method='breed')], (0,), running)[0] is None
+    cfg.write_text('{')
+    assert q.admission([task], (0, 1), running)[0] is None
+
+
+def test_queue_skips_locked_output_then_validates(tmp_path, monkeypatch):
+    import fcntl
+    from types import SimpleNamespace
+    from budding_yeast_v2.scripts.launch import run_common_rounds_gpu03 as q
+    monkeypatch.setattr(q, 'QUEUE_DIR', tmp_path)
+    monkeypatch.setattr(q, 'OUTPUT', tmp_path/'outputs')
+    monkeypatch.setattr(q, 'SEEDS', (42,))
+    monkeypatch.setattr(q, 'METHODS', (('continual', 'random'),))
+    monkeypatch.setattr(q.signal, 'signal', lambda *args: None)
+    monkeypatch.setattr(q.subprocess, 'Popen', lambda *a, **kw: pytest.fail('duplicate launch'))
+    d = q.task_output_dir('lhs', 42, 'continual', 'random')
+    d.mkdir(parents=True)
+    checked = []
+    monkeypatch.setattr(q, 'verify_result', lambda *args: checked.append(args))
+    with (d/'.run.lock').open('a') as owner, (tmp_path/'batch.lock').open('a') as lock:
+        fcntl.flock(owner, fcntl.LOCK_EX)
+        assert q.busy(d)
+        def tick(seconds):
+            if q.busy(d):
+                (d/'completion.json').write_text(json.dumps({'stream_metrics': {
+                    k: {'nrmse': 0.5} for k in ('lhs_test', 'real_mutants', 'mutation_test')}}))
+                fcntl.flock(owner, fcntl.LOCK_UN)
+        monkeypatch.setattr(q.time, 'sleep', tick)
+        q.run_queue(('lhs',), (0,), SimpleNamespace(aborted=False), lock)
+    assert checked == [(d, 'random')]
+    assert 'skipped_done' in (tmp_path/'results.csv').read_text()
+
+
+def test_queue_observes_attached_task_without_starting_duplicate(tmp_path, monkeypatch):
+    from contextlib import ExitStack
+    from types import SimpleNamespace
+    from budding_yeast_v2.scripts.launch import run_common_rounds_gpu03 as q
+    monkeypatch.setattr(q, 'QUEUE_DIR', tmp_path)
+    monkeypatch.setattr(q, 'OUTPUT', tmp_path/'outputs')
+    monkeypatch.setattr(q, 'SEEDS', (42,))
+    monkeypatch.setattr(q, 'METHODS', (('continual', 'random'),))
+    monkeypatch.setattr(q.signal, 'signal', lambda *args: None)
+    monkeypatch.setattr(q.subprocess, 'Popen', lambda *a, **kw: pytest.fail('duplicate launch'))
+    d = q.task_output_dir('lhs', 42, 'continual', 'random')
+    d.mkdir(parents=True)
+    (d/'train.log').write_text('Loading dataset: test\n[Epoch 010/010] loss\n')
+    checked = []
+    def finish():
+        state = json.loads((tmp_path/'queue_status.json').read_text())
+        assert state['counts']['running'] == 1
+        assert state['tasks'][0]['phase'] == 'training'
+        (d/'completion.json').write_text(json.dumps({'stream_metrics': {
+            k: {'nrmse': 0.6} for k in ('lhs_test', 'real_mutants', 'mutation_test')}}))
+        return 0
+    monkeypatch.setattr(q, 'verify_result', lambda *args: checked.append(args))
+    attached = {'lhs_s42_continual_random': dict(attached=True, gpu=0, started='test',
+                proc=SimpleNamespace(pid=997711, poll=finish), t0=q.time.monotonic(),
+                tracking=ExitStack(), log_fh=ExitStack())}
+    with (tmp_path/'lock').open('a') as lock:
+        q.run_queue(('lhs',), (0,), SimpleNamespace(aborted=False), lock, attached=attached)
+    assert checked == [(d, 'random')]
+    assert 'done,0,0.6,0.6,0.6' in (tmp_path/'results.csv').read_text()
+
+
+def test_ownership_race_does_not_hide_real_errors(tmp_path, monkeypatch):
+    from budding_yeast_v2.scripts.launch import run_common_rounds_gpu03 as q
+    monkeypatch.setattr(q, 'OUTPUT', tmp_path)
+    task = dict(pool='lhs', seed=42, kind='continual', method='random')
+    log = tmp_path/'task.log'
+    line = f"RuntimeError: Another process owns {q.task_dir(task)}\n"
+    log.write_text(line)
+    with log.open('a') as stream:
+        job = dict(task=task, log_fh=stream, log_offset=stream.tell())
+        stream.write("ValueError: different error\n")
+    assert not q.ownership_conflict(job)
+    with log.open('a') as stream:
+        job.update(log_fh=stream, log_offset=stream.tell())
+        stream.write(line)
+    assert q.ownership_conflict(job)
